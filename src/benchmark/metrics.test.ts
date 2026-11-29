@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Batch, Run } from './data.ts';
-import { batchHistory, batchInsertPercent, batchScaleMax, findings, summarize } from './metrics.ts';
+import { batchHistory, batchInsertPercent, batchScaleMax, findings, sanitizeFailureMessage, summarize } from './metrics.ts';
 
 test('zoom scales to selected engines and resets to all engines', () => {
   const series = [
@@ -19,13 +19,33 @@ test('batch duration uses one SHA-ordered domain with gaps at missing measuremen
   const run = (sha: string, time: number): Run => ({ commit_sha: sha, committed_at: time, subject: '', branch: 'main', workload: 'standard' });
   const [a, b, c] = [run('a', 1), run('b', 1), run('c', 2)];
   const row = (commit: Run, batch: number, duration_s: number | null): Batch => ({
-    commit_sha: commit.commit_sha, committed_at: commit.committed_at, engine: 'spark', batch, duration_s,
+    commit_sha: commit.commit_sha, committed_at: commit.committed_at, engine: 'spark', batch, duration_s, status: 'succeeded',
   });
   const result = batchHistory([c, b, a], [row(a, 1, 200), row(c, 1, 300), row(b, 2, 0), row(c, 2, null), row(a, 3, 5)], () => true, '');
   assert.deepEqual(result.domain.map(r => r.commit_sha), ['a', 'b', 'c']);
   assert.deepEqual(result.charts.map(chart => chart.series[0].durations), [
     [200, undefined, 300], [undefined, 0, undefined], [5, undefined, undefined],
   ]);
+});
+
+test('failed batches appear as errors, while not-run rows never become timings or failures', () => {
+  const run: Run = { commit_sha: 'failed', committed_at: 1, subject: 'Failure fixture', branch: 'main', workload: 'standard' };
+  const result = batchHistory([run], [
+    { commit_sha: run.commit_sha, committed_at: run.committed_at, engine: 'spark', batch: 2, status: 'failed', duration_s: null, error_message: '  \u001b[31mConnection refused\u001b[0m\nwhile opening source. ' },
+    { commit_sha: run.commit_sha, committed_at: run.committed_at, engine: 'feldera', batch: 2, status: 'failed', duration_s: null, error_message: 'Startup failed.' },
+    { commit_sha: run.commit_sha, committed_at: run.committed_at, engine: 'failure-only', batch: 1, status: 'failed', duration_s: null, error_message: 'Engine failed to start.' },
+    { commit_sha: run.commit_sha, committed_at: run.committed_at, engine: 'unrun-engine', batch: 3, status: 'not_run', duration_s: 42, error_message: 'not a failure' },
+  ], () => true, '');
+  const batch = result.charts.find(chart => chart.batch === 2)!;
+  assert.deepEqual(batch.series.find(series => series.engine === 'spark')?.durations, [undefined]);
+  assert.deepEqual(batch.series.find(series => series.engine === 'spark')?.failures, [{ message: 'Connection refused while opening source.' }]);
+  assert.deepEqual(batch.series.find(series => series.engine === 'feldera')?.failures, [{ message: 'Startup failed.' }]);
+  assert.deepEqual(result.charts.find(chart => chart.batch === 1)!.series.find(series => series.engine === 'failure-only')?.durations, [undefined]);
+  assert.equal(result.engines.includes('failure-only'), true);
+  assert.equal(result.engines.includes('unrun-engine'), false);
+  assert.equal(result.charts.find(chart => chart.batch === 3)!.series.length, 3);
+  assert.equal(result.charts.find(chart => chart.batch === 3)!.series.some(series => series.failures[0]), false);
+  assert.equal(sanitizeFailureMessage('  \u001b[31mA\u001b[0m\r\nB\u0000  '), 'A B');
 });
 
 test('batch insert percentages come from each run and stay unavailable for legacy or invalid data', () => {

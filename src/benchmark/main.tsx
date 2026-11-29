@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { openDataset } from './data.ts';
+import { openDataset, scopeDataset } from './data.ts';
 import type { Batch, Dataset, Meter, Run } from './data.ts';
 import { batchHistory, DAY, date, engineInfo, findings, findingsTimeline, seconds, signed, summarize } from './metrics.ts';
 import type { Finding, Point, Trend } from './metrics.ts';
@@ -30,8 +30,11 @@ function Icon({ name, size = 17 }: { name: keyof typeof icons; size?: number }) 
 }
 const pageNames = ['Overview', 'Engines', 'Commits', 'Heuristics', 'Signals', 'Data'] as const;
 type Page = typeof pageNames[number];
-const defaultSource = import.meta.env.VITE_PARQUET_URL ?? 'https://ivmbench.blob.core.windows.net/parquet/_server.parquet';
-const locationSource = () => new URLSearchParams(location.search).get('data') ?? defaultSource;
+const sf10Source = import.meta.env.VITE_PARQUET_URL ?? 'https://ivmbench.blob.core.windows.net/parquet/_server.parquet';
+const sf100Source = 'https://ivmbench.blob.core.windows.net/parquet/sf100/_server.parquet';
+const scaleFromSearch = (search: string) => new URLSearchParams(search).get('scale')?.toLowerCase() === '100' ? 100 : 10;
+const sourceForScale = (scale: number) => scale === 100 ? sf100Source : sf10Source;
+const locationSource = () => new URLSearchParams(location.search).get('data') ?? sourceForScale(scaleFromSearch(location.search));
 function route() {
   const [name, query] = location.hash.slice(1).split('?');
   return { page: pageNames.find(p => p.toLowerCase() === name) ?? 'Overview', filters: new URLSearchParams(query) };
@@ -143,6 +146,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [source, setSource] = useState<string | File>(locationSource);
+  const scaleFactor = scaleFromSearch(location.search);
   const [reload, retry] = useState(0);
   const searchVersion = useRef(location.search);
   const search = useRef<HTMLInputElement>(null);
@@ -163,10 +167,17 @@ export default function App() {
     const url = new URL(location.href);
     if (typeof next === 'string' && !reset) url.searchParams.set('data', next);
     else url.searchParams.delete('data');
+    if (reset) next = sourceForScale(scaleFactor);
     if (url.href !== location.href) { history.pushState(null, '', url); navigation.sync(); }
     searchVersion.current = location.search;
     if (next === source) retry(n => n + 1);
     setSource(next);
+  }
+  function selectScale(next: number) {
+    const url = new URL(location.href);
+    if (next === 10) url.searchParams.delete('scale');
+    else url.searchParams.set('scale', String(next));
+    if (url.href !== location.href) { history.pushState(null, '', url); navigation.sync(); }
   }
   const latest = runs.at(-1);
   const end = latest ? Date.parse(`${dateKey(latest.committed_at)}T00:00:00Z`) + DAY - 1 : 0;
@@ -196,13 +207,14 @@ export default function App() {
     setMeter({ bytes: 0, requests: 0, size: 0 });
     setError('');
     openDataset(source, setMeter, ctrl.signal).then(async data => {
-      const loaded = await data.read('run') as Run[];
+      const allRuns = await data.read('run') as Run[];
       if (ctrl.signal.aborted) return;
-      setDataset(data);
+      const loaded = allRuns.filter(run => run.scale_factor === scaleFactor);
+      setDataset(scopeDataset(data, allRuns, scaleFactor));
       setRuns(loaded.sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha)));
     }).catch(err => { if (!ctrl.signal.aborted) setError(err.message); });
     return () => ctrl.abort();
-  }, [source, reload]);
+  }, [source, reload, scaleFactor]);
   useEffect(() => {
     if (!dataset) return;
     let active = true;
@@ -210,7 +222,7 @@ export default function App() {
     setError('');
     const selectedTime = page === 'Signals' && selected ? runs.find(r => r.commit_sha === selected)?.committed_at : undefined;
     dataset.read('engine_batch', { since: Math.min(from, selectedTime ?? from) - 24 * DAY }, [
-      'status', 'duration_s', 'compute_cpu_time_s', 'peak_memory_mb', 'helper_over_visible', 'models_incremental',
+      'status', 'duration_s', 'error_message', 'compute_cpu_time_s', 'peak_memory_mb', 'helper_over_visible', 'models_incremental',
     ]).then(rows => {
       if (active) { setBatches(rows as Batch[]); setLoaded(true); }
     }).catch(err => { if (active) setError(err.message); });
@@ -252,13 +264,16 @@ export default function App() {
             onInput={e => setFilter(page, filters, { q: e.currentTarget.value }, true)} /><kbd>Ctrl K</kbd></label>
           <div class="segments" aria-label="Date window">{[14, 30, 60].map(n => <button key={n} aria-pressed={range === n} onClick={() => setFilter(page, filters, { range: n === 30 ? '' : `${n}` })}>{n} d</button>)}</div>
           <a class="reset" href={`#${page.toLowerCase()}`}>Reset filters</a></>}
+          <div class="segments" role="group" aria-label="Benchmark scale">
+            {[10, 100].map(scale => <button key={scale} aria-pressed={scaleFactor === scale} onClick={() => selectScale(scale)}>SF {scale}</button>)}
+          </div>
           <span class="asof">{latest ? <><i /> as of {stamp(latest.committed_at)}</> : 'Awaiting snapshot'}</span>
           {dataset && <span class="dataset">{dataset.report.dataset === 'synthetic' ? 'SYNTHETIC' : 'LIVE'}</span>}
         </div>
       </header>
       <div class="content">
         {page === 'Data' ? <DataSource source={source} dataset={dataset} meter={meter} runs={runs} loading={!loaded && !error} error={error}
-          choose={choose} reset={() => choose(defaultSource, true)} canReset={source !== defaultSource || new URLSearchParams(location.search).has('data')} />
+          choose={choose} reset={() => choose(sourceForScale(scaleFactor), true)} canReset={source !== sourceForScale(scaleFactor) || new URLSearchParams(location.search).has('data')} />
           : error ? <section class="panel state" role="alert"><h2>{error.startsWith('No published runs') ? 'No published runs' : 'Cannot load the dataset'}</h2><p>{error}</p><div class="state-actions"><button class="control" onClick={() => retry(n => n + 1)}>Reload dataset</button><a class="control" href={nav('data')}>Change data source</a></div></section>
           : !loaded ? <section class="panel state" role="status"><h2>Loading benchmark history</h2><p>Reading Parquet metadata and recent engine batches.</p></section>
           : !latest || !batches.length ? <section class="panel state"><h2>No published runs</h2><p>The Parquet file has no engine results to display.</p></section>
@@ -301,7 +316,7 @@ export default function App() {
             </div>}
           </>}
       </div>
-      <div class="dashboard-footer"><span><Icon name="Data" size={13} /> Only successful runs are published.</span>{meter.size > 0 && <span class="meter" aria-label="Parquet range request meter">{meter.requests} range requests, {(meter.bytes / 1024).toFixed(1)} KB fetched, {(meter.bytes / meter.size * 100).toFixed(1)}% of file</span>}</div>
+      <div class="dashboard-footer"><span><Icon name="Data" size={13} /> Only successful batches count toward timings; failures are marked separately.</span>{meter.size > 0 && <span class="meter" aria-label="Parquet range request meter">{meter.requests} range requests, {(meter.bytes / 1024).toFixed(1)} KB fetched, {(meter.bytes / meter.size * 100).toFixed(1)}% of file</span>}</div>
     </div>
    </div>
   </div>;

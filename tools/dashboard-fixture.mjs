@@ -175,4 +175,27 @@ const metadata = { dataset: "synthetic", generatedAt: generated, workload: "tpc-
 writeDashboard(fileURLToPath(new URL("_server.parquet", folder)), runs, metadata);
 writeDashboard(fileURLToPath(new URL("one-commit.parquet", folder)), runs.slice(-1), { ...metadata, legacy: true });
 writeDashboard(fileURLToPath(new URL("incompatible.parquet", folder)), runs.slice(-1), { ...metadata, schemaVersion: "2.0" });
+const failedSnapshot = structuredClone(runs.at(-1));
+const failedBatch = failedSnapshot.engine_batch.find(row => row.engine === 'risingwave' && row.batch === 2);
+Object.assign(failedBatch, { status: 'failed', duration_s: null, error_message: 'Connection refused while opening the source snapshot.' });
+const coincidentBatch = failedSnapshot.engine_batch.find(row => row.engine === 'materialize-emulator' && row.batch === 2);
+Object.assign(coincidentBatch, { status: 'failed', duration_s: null, error_message: 'Worker startup failed before the batch began.' });
+const notRunBatch = failedSnapshot.engine_batch.find(row => row.engine === 'risingwave' && row.batch === 3);
+Object.assign(notRunBatch, { status: 'not_run', duration_s: null });
+failedSnapshot.engine_batch.push({
+  ...failedBatch, engine: 'failure-only-engine', batch: 1,
+  error_message: 'Startup failed during engine initialization.',
+});
+writeDashboard(fileURLToPath(new URL("failures.parquet", folder)), [failedSnapshot], metadata);
+const otherScale = structuredClone(runs.at(-1));
+for (const section of Object.keys(contract.sections)) {
+  for (const row of otherScale[section]) row.committed_at = new Date(+row.committed_at + 1000);
+}
+for (const row of otherScale.engine_batch) {
+  if (typeof row.duration_s === 'number') row.duration_s *= 10;
+  if (typeof row.compute_cpu_time_s === 'number') row.compute_cpu_time_s *= 10;
+  if (typeof row.peak_memory_mb === 'number') row.peak_memory_mb *= 2;
+}
+Object.assign(otherScale.run[0], { scale_factor: 100, workload: 'tpc-di/standard/sf100' });
+writeDashboard(fileURLToPath(new URL("multi-scale.parquet", folder)), [runs.at(-1), otherScale], metadata);
 console.log(`Wrote ${runs.length} synthetic commits plus alternate fixtures.`);

@@ -1,5 +1,15 @@
 import type { Batch, Run } from './data.ts';
 
+export function sanitizeFailureMessage(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const message = value
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return message || undefined;
+}
+
 export function batchInsertPercent(run: Run, batch: number): number | undefined {
   if (typeof run.batch_insert_pct_json !== 'string') return;
   try {
@@ -16,12 +26,24 @@ export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: strin
   const commits = new Map(runs.map(run => [run.commit_sha, run]));
   const matched = new Set<string>();
   const byBatch = new Map<number, Map<string, Map<string, number>>>();
+  const failuresByBatch = new Map<number, Map<string, Map<string, string | undefined>>>();
   const engines = new Set<string>();
   for (const row of rows) {
     const run = commits.get(row.commit_sha);
     if (!run || !matches(row.engine, run)) continue;
+    const failed = row.status === 'failed';
+    const succeeded = row.status === 'succeeded' || row.status === 'success';
+    if (!failed && !succeeded) continue;
     matched.add(run.commit_sha);
     engines.add(row.engine);
+    if (failed) {
+      const engineFailures = failuresByBatch.get(row.batch) ?? new Map<string, Map<string, string | undefined>>();
+      const runFailures = engineFailures.get(row.engine) ?? new Map<string, string | undefined>();
+      runFailures.set(run.commit_sha, sanitizeFailureMessage(row.error_message) ?? runFailures.get(run.commit_sha));
+      engineFailures.set(row.engine, runFailures);
+      failuresByBatch.set(row.batch, engineFailures);
+      continue;
+    }
     if (row.duration_s === null || !Number.isFinite(row.duration_s) || row.duration_s < 0) continue;
     const engineMap = byBatch.get(row.batch) ?? new Map<string, Map<string, number>>();
     const durations = engineMap.get(row.engine) ?? new Map<string, number>();
@@ -38,7 +60,14 @@ export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: strin
     charts: [1, 2, 3].map(batch => ({
       batch,
       insert: domain.map(run => batchInsertPercent(run, batch)),
-      series: [...engines].map(engine => ({ engine, durations: domain.map(run => byBatch.get(batch)?.get(engine)?.get(run.commit_sha)) })),
+      series: [...engines].map(engine => ({
+        engine,
+        durations: domain.map(run => byBatch.get(batch)?.get(engine)?.get(run.commit_sha)),
+        failures: domain.map(run => {
+          const message = failuresByBatch.get(batch)?.get(engine)?.get(run.commit_sha);
+          return failuresByBatch.get(batch)?.get(engine)?.has(run.commit_sha) ? { message } : undefined;
+        }),
+      })),
     })),
   };
 }

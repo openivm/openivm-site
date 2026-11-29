@@ -15,14 +15,19 @@ npm run build     # type-check + build to dist/
 npm run preview   # serve dist/ locally
 ```
 
-The benchmark at `/benchmark/` reads the public Parquet snapshot directly in the browser. The storage account
-must allow the site's origin and expose its range response headers through CORS. For local live data, use
-`npm run dev -- --host 127.0.0.1 --port 4175`, an allowed origin. `VITE_PARQUET_URL` changes the default source;
-the `?data=` query parameter overrides it for an individual view.
+The benchmark at `/benchmark/` reads public Parquet snapshots directly in the browser. SF10 is the default;
+the scale selector or `?scale=100` loads the SF100 snapshot. The storage account must allow the site's origin
+and expose its range response headers through CORS. For local live data, use
+`npm run dev -- --host 127.0.0.1 --port 4175`, an allowed origin. `VITE_PARQUET_URL` changes the SF10 source;
+the `?data=` query parameter overrides the source and remains in effect when changing scales. Rows are still
+scoped by their `scale_factor`. Failed batches can include an optional `error_message`, displayed separately
+from successful timing measurements; older files without this column remain supported.
 
 Run `npm run fixture` to generate ignored synthetic datasets in `.benchmark-fixtures/`, then visit
 `/benchmark/?data=/data/_server.parquet` to preview a richer history. The development server also serves
-`one-commit.parquet` and `incompatible.parquet` with the strong ETags required by the reader. `npm test`
+`one-commit.parquet`, `incompatible.parquet`, `failures.parquet`, and `multi-scale.parquet` with the strong
+ETags required by the reader. The failure fixture exercises failed-only and coincident markers; the
+multi-scale fixture checks scale isolation for repeated commit SHAs. Both are test-only. `npm test`
 regenerates these fixtures before running the dashboard tests. They are for local development only.
 
 ## Layout

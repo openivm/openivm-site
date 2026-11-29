@@ -112,6 +112,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .batch-sha { font-family: Consolas, monospace; }
 .batch-guide { opacity: .7; }
 .batch-no-data { position: absolute; inset: 45px 0 auto; text-align: center; pointer-events: none; }
+.batch-failure-mark { stroke: #ff4058; stroke-width: 3.5; stroke-linecap: round; pointer-events: none; }
 .gridline, .zero, .crosshair, .plot-line { vector-effect: non-scaling-stroke; }
 .gridline { stroke: var(--hair); }
 .zero { stroke: var(--border); stroke-dasharray: 4 3; }
@@ -125,6 +126,8 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .batch-tooltip.flip { transform: translateX(calc(-100% - 9px)); }
 .batch-tip-context { color: var(--muted); border-bottom: 1px solid var(--hair); padding: 2px 0 4px; margin-bottom: 3px; }
 .tip-value { display: flex; justify-content: space-between; gap: 5px; margin-top: 1px; }
+.batch-failure { display: grid; gap: 2px; margin-top: 5px; border-top: 1px solid var(--red-line); padding-top: 4px; color: var(--red); }
+.batch-failure span { color: var(--text); white-space: normal; overflow-wrap: anywhere; max-height: 84px; overflow: auto; }
 .lower { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
 .heat-scroll { overflow: auto; margin: 0 11px; padding-block: 4px; scrollbar-width: thin; }
 .heat { border-collapse: separate; border-spacing: 2px; width: 100%; white-space: nowrap; font-size: 11px; }
@@ -314,7 +317,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .signal-dot { min-width:17px; width:100%; min-height:17px; display:inline-grid; place-items:center; border-radius:4px; font-weight:700; }
 .signal-dot.none { color:var(--muted); background:var(--soft); }
 .signal-dot.chosen { outline:1px solid var(--focus); outline-offset:-1px; }
-.log-row td:first-child { border-left:3px solid var(--border); }
+.log-row td:first-child { border-left:1px solid var(--border); }
 .log-row.high-line td:first-child { border-left-color:var(--red); }
 .log-row.watch-line td:first-child { border-left-color:var(--amber); }
 .log-row details { font:11px/1.5 Consolas, monospace; }

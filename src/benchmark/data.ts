@@ -5,14 +5,18 @@ import contract from '../contract.json' with { type: 'json' };
 export type Section = keyof typeof contract.sections;
 type Cell = string | number | boolean | bigint | Date | null;
 export type Row = Record<string, Cell>;
-export type Run = Row & { commit_sha: string; committed_at: number; subject: string; branch: string; workload: string };
-export type Batch = Row & { commit_sha: string; committed_at: number; engine: string; batch: number; duration_s: number | null };
+export type Run = Row & { commit_sha: string; committed_at: number; subject: string; branch: string; workload: string; scale_factor?: number | null };
+export type Batch = Row & {
+  commit_sha: string; committed_at: number; engine: string; batch: number; duration_s: number | null;
+  status?: string; error_message?: string | null;
+};
 export interface ByteRange { start: number; end: number }
 export interface Meter { bytes: number; requests: number; size: number; ranges?: ByteRange[] }
 const sections = Object.keys(contract.sections) as Section[];
 const eager: Section[] = ['run', 'engine_batch'];
 const fields = (section: Section) => ({ ...contract.common, ...contract.sections[section] });
 const optionalRunColumns = Object.entries(contract.optional.run);
+const optionalBatchColumns = Object.entries(contract.optional.engine_batch);
 const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
 
 export function epoch(value: unknown): number {
@@ -52,6 +56,8 @@ export function validate(metadata: FileMetaData) {
   if (BigInt([...counts.values()].reduce((sum, n) => sum + n, 0)) !== metadata.num_rows) mismatch('section row counts do not match the footer total.');
   const schema = new Map(metadata.schema.slice(1).map(field => [field.name, field]));
   if (metadata.schema[0].num_children !== schema.size || metadata.schema.length !== schema.size + 1) mismatch('expected a flat table with unique column names.');
+  const optionalError = schema.get('error_message');
+  if (optionalError && !matches(optionalError, 'STRING')) mismatch('engine_batch.error_message must be STRING.');
   const panels = new Set<Section>();
   const unavailable = new Map<Section, string>();
   for (const section of sections) {
@@ -158,9 +164,12 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
   const cached = new Map<string, Promise<Row[]>>();
   async function read(section: Section, filter: { since?: number; at?: number; sha?: string } = {}, selected?: string[]) {
     if (!report.panels.has(section)) return [];
-    const optional = section === 'run' ? optionalRunColumns.filter(([name, type]) =>
-      matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name) : [];
-    const columns = selected ? [...new Set([...core, ...selected])] : [...Object.keys(fields(section)), ...optional];
+    const optional = (section === 'run' ? optionalRunColumns : section === 'engine_batch' ? optionalBatchColumns : [])
+      .filter(([name, type]) => matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name);
+    const optionalNames = new Set([...optionalRunColumns, ...optionalBatchColumns].map(([name]) => name));
+    const columns = selected
+      ? [...new Set([...core, ...selected.filter(name => !optionalNames.has(name) || optional.includes(name))])]
+      : [...Object.keys(fields(section)), ...optional];
     const results: Row[] = [];
     const groups = planGroups(metadata, section, filter);
     for (let i = 0; i < groups.length; i += 4) {
@@ -184,6 +193,9 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
         if (section === 'engine_batch' && (typeof row.engine !== 'string' || typeof row.batch !== 'number' || !Number.isInteger(row.batch) || row.batch < 1)) {
           throw new Error('Schema mismatch: batch rows require an engine and a positive batch number.');
         }
+        if (section === 'engine_batch' && row.error_message !== undefined && row.error_message !== null && typeof row.error_message !== 'string') {
+          throw new Error('Schema mismatch: engine_batch.error_message must be a string or null.');
+        }
         results.push({ ...row, committed_at: at });
       }
     }
@@ -193,3 +205,23 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
 }
 
 export type Dataset = Awaited<ReturnType<typeof openDataset>>;
+
+export function scopeDataset(dataset: Dataset, runs: Run[], scaleFactor: number): Dataset {
+  const scalesByRun = new Map<string, Run['scale_factor']>();
+  for (const run of runs) {
+    const identity = `${run.commit_sha}:${run.committed_at}`;
+    if (scalesByRun.has(identity) && scalesByRun.get(identity) !== run.scale_factor) {
+      throw new Error('Cannot filter this Parquet source by scale: the same commit and timestamp appear at multiple scales.');
+    }
+    scalesByRun.set(identity, run.scale_factor);
+  }
+  const runIdentities = new Set(runs.filter(run => run.scale_factor === scaleFactor)
+    .map(run => `${run.commit_sha}:${run.committed_at}`));
+  return {
+    ...dataset,
+    async read(section, filter, selected) {
+      const rows = await dataset.read(section, filter, selected);
+      return rows.filter(row => runIdentities.has(`${row.commit_sha}:${row.committed_at}`));
+    },
+  };
+}

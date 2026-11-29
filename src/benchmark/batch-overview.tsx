@@ -84,6 +84,15 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
       const detailRun = selected >= 0 ? domain[selected] : domain.at(-1);
       const height = batch === 3 ? 165 : 146;
       const hasData = series.some(s => s.durations.some(v => v !== undefined));
+      const failures = series.flatMap(({ engine, failures: engineFailures }) => engineFailures.flatMap((failure, index) =>
+        failure ? [{ engine, index, message: failure.message }] : []))
+        .sort((a, b) => a.index - b.index || a.engine.localeCompare(b.engine));
+      const failureLanes = new Map<number, number>();
+      const positionedFailures = failures.map(failure => {
+        const lane = failureLanes.get(failure.index) ?? 0;
+        failureLanes.set(failure.index, lane + 1);
+        return { ...failure, y: top + 18 + lane * 12 };
+      });
       const markers = series.flatMap(({ engine, durations }) => {
         const last = durations.findLastIndex(v => v !== undefined);
         const value = durations[last];
@@ -119,6 +128,13 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
                   ? <circle key={i} cx={x(i)} cy={y(v)} r="2.8" fill={color} class="batch-point" /> : null)}
               </g>;
             })}</g>
+            {positionedFailures.map(({ engine, index: runIndex, y: markerY }) => {
+              const markerX = x(runIndex);
+              return <g key={`${engine}:${runIndex}`} class="batch-failure-mark" aria-hidden="true">
+                <line x1={markerX - 7} y1={markerY - 7} x2={markerX + 7} y2={markerY + 7} />
+                <line x1={markerX - 7} y1={markerY + 7} x2={markerX + 7} y2={markerY - 7} />
+              </g>;
+            })}
             {markers.map(({ engine, x: pointX, y: pointY }, i) => {
               const markerX = width - right + 12 + (i % 2) * 26;
               const markerY = markerRows === 1 ? (top + bottom) / 2 : top + 11 + Math.floor(i / 2) * (bottom - top - 22) / (markerRows - 1);
@@ -130,13 +146,17 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
             {run && <line class="crosshair" x1={x(index)} x2={x(index)} y1={top} y2={bottom} />}
             {batch === 3 && ticks.map(i => <text class="batch-sha" key={domain[i].commit_sha} x={x(i)} y={155} text-anchor="middle">{short(domain[i])}</text>)}
           </svg>
-          {!hasData && <div class="batch-no-data muted">No Batch {batch} measurements in scope</div>}
+          {!hasData && <div class="batch-no-data muted">{failures.length ? 'No measurements in scope · failures marked' : `No Batch ${batch} measurements in scope`}</div>}
           <div class="batch-targets" style={{ left: `${left - 12}px`, right: `${right - 12}px` }} onMouseLeave={() => setHover(undefined)}>
             {domain.map((r, i) => {
               const start = i ? (x(i - 1) + x(i)) / 2 : left - 12;
               const end = i === domain.length - 1 ? width - right + 12 : (x(i) + x(i + 1)) / 2;
+              const commitFailures = series.flatMap(({ engine, failures: engineFailures }) => {
+                const failure = engineFailures[i];
+                return failure ? [{ engine, message: failure.message }] : [];
+              });
               return <button key={r.commit_sha} type="button" class="batch-target" style={{ left: `${start - left + 12}px`, width: `${end - start}px` }}
-                aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}`}
+                aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}${commitFailures.map(failure => ` · ${engineInfo(failure.engine)[0]} failed: ${failure.message ?? 'No error message recorded'}`).join('')}`}
                 aria-pressed={selected === i && chosenBatch === batch}
                 onMouseEnter={() => setHover({ index: i, batch })} onFocus={() => setFocus({ index: i, batch })}
                 onBlur={() => setFocus(undefined)} onClick={() => select(r.commit_sha, batch)}
@@ -155,6 +175,13 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
               <span>{engineInfo(engine)[0]} <small>{versionMap?.get(engine)}</small></span>
               <b>{durations[index] === undefined ? '—' : `${seconds(durations[index])} s`}</b>
             </div>)}
+            {series.flatMap(({ engine, failures: engineFailures }) => {
+              const failure = engineFailures[index];
+              return failure ? <div class="batch-failure" key={`failure:${engine}`}>
+                <strong>{engineInfo(engine)[0]} failed</strong>
+                <span>{failure.message ?? 'Failure reported; no error message was recorded.'}</span>
+              </div> : [];
+            })}
           </div>}
         </div>
       </section>;
