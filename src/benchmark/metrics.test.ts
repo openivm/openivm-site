@@ -19,13 +19,30 @@ test('batch duration uses one SHA-ordered domain with gaps at missing measuremen
   const run = (sha: string, time: number): Run => ({ commit_sha: sha, committed_at: time, subject: '', branch: 'main', workload: 'standard' });
   const [a, b, c] = [run('a', 1), run('b', 1), run('c', 2)];
   const row = (commit: Run, batch: number, duration_s: number | null): Batch => ({
-    commit_sha: commit.commit_sha, committed_at: commit.committed_at, engine: 'spark', batch, duration_s,
+    commit_sha: commit.commit_sha, committed_at: commit.committed_at, engine: 'spark', batch, status: 'succeeded', duration_s,
   });
   const result = batchHistory([c, b, a], [row(a, 1, 200), row(c, 1, 300), row(b, 2, 0), row(c, 2, null), row(a, 3, 5)], () => true, '');
   assert.deepEqual(result.domain.map(r => r.commit_sha), ['a', 'b', 'c']);
   assert.deepEqual(result.charts.map(chart => chart.series[0].durations), [
     [200, undefined, 300], [undefined, 0, undefined], [5, undefined, undefined],
   ]);
+});
+
+test('records coincident failures without treating failed or unrun rows as timings', () => {
+  const run: Run = { commit_sha: 'a', committed_at: 1, subject: '', branch: 'main', workload: 'standard' };
+  const batch = { commit_sha: 'a', committed_at: 1, batch: 2, duration_s: 999 };
+  const rows: Batch[] = [
+    { ...batch, engine: 'spark', status: 'succeeded', duration_s: 3 },
+    { ...batch, engine: 'feldera', status: 'failed', error_message: 'Startup: worker exited' },
+    { ...batch, engine: 'risingwave', status: 'failed' },
+    { ...batch, engine: 'duckdb', status: 'not_run' },
+  ];
+  const { engines, charts } = batchHistory([run], rows, () => true, '');
+  assert.deepEqual(engines, ['spark', 'feldera', 'risingwave']);
+  assert.deepEqual(charts[1].series.map(s => [s.durations[0], s.failures[0]]), [
+    [3, undefined], [undefined, 'Startup: worker exited'], [undefined, 'Error details were not published.'],
+  ]);
+  assert.equal(batchScaleMax(charts[1].series, [], false), 3);
 });
 
 test('batch insert percentages come from each run and stay unavailable for legacy or invalid data', () => {

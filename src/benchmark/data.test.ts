@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { asyncBufferFromFile, parquetMetadataAsync } from 'hyparquet';
-import { epoch, parquetLayout, planGroups, validate } from './data.ts';
+import { readFile } from 'node:fs/promises';
+import { epoch, openDataset, parquetLayout, planGroups, validate } from './data.ts';
 
 const read = async (name: string) => parquetMetadataAsync(await asyncBufferFromFile(`.benchmark-fixtures/${name}`));
+
+test('reads optional crash text in full and projected batch reads, including legacy files', async () => {
+  for (const name of ['one-commit.parquet', 'sf100-failures.parquet']) {
+    const data = await openDataset(new File([await readFile(`.benchmark-fixtures/${name}`)], name), () => {});
+    for (const columns of [undefined, ['status', 'duration_s', 'error_message']]) {
+      const batches = await data.read('engine_batch', {}, columns);
+      if (name === 'one-commit.parquet') assert.ok(batches.length > 0 && batches.every(row => !Object.hasOwn(row, 'error_message')));
+      else assert.deepEqual(batches.filter(row => row.status === 'failed').map(row => [row.duration_s, row.error_message]), [
+        [null, 'Startup: <worker> exited before readiness'], [null, 'Batch 1: worker ran out of memory'],
+      ]);
+    }
+  }
+});
 
 test('validates fixture and rejects incompatible version and physical types', async () => {
   const good = await read('one-commit.parquet');

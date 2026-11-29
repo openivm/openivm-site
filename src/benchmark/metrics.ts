@@ -1,4 +1,14 @@
-import type { Batch, Run } from './data.ts';
+import type { Batch, Row, Run } from './data.ts';
+
+export const succeeded = (row: Row | undefined) => row?.status === 'succeeded' || row?.status === 'success';
+export function batchDuration(row: Row | undefined) {
+  const value = row?.duration_s;
+  return succeeded(row) && typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+export function failureMessage(row: Row | undefined) {
+  if (row?.status !== 'failed') return undefined;
+  return typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : 'Error details were not published.';
+}
 
 export function batchInsertPercent(run: Run, batch: number): number | undefined {
   if (typeof run.batch_insert_pct_json !== 'string') return;
@@ -15,19 +25,14 @@ export function batchInsertPercent(run: Run, batch: number): number | undefined 
 export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: string, run: Run) => boolean, query: string) {
   const commits = new Map(runs.map(run => [run.commit_sha, run]));
   const matched = new Set<string>();
-  const byBatch = new Map<number, Map<string, Map<string, number>>>();
+  const results = new Map<string, Batch>();
   const engines = new Set<string>();
   for (const row of rows) {
     const run = commits.get(row.commit_sha);
-    if (!run || !matches(row.engine, run)) continue;
+    if (!run || (!succeeded(row) && row.status !== 'failed') || !matches(row.engine, run)) continue;
     matched.add(run.commit_sha);
     engines.add(row.engine);
-    if (row.duration_s === null || !Number.isFinite(row.duration_s) || row.duration_s < 0) continue;
-    const engineMap = byBatch.get(row.batch) ?? new Map<string, Map<string, number>>();
-    const durations = engineMap.get(row.engine) ?? new Map<string, number>();
-    durations.set(run.commit_sha, row.duration_s);
-    engineMap.set(row.engine, durations);
-    byBatch.set(row.batch, engineMap);
+    results.set(`${row.commit_sha}:${row.batch}:${row.engine}`, row);
   }
   const domain = runs.filter(run => !query || matched.has(run.commit_sha)
     || `${run.commit_sha} ${run.subject} ${run.branch}`.toLowerCase().includes(query))
@@ -38,7 +43,10 @@ export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: strin
     charts: [1, 2, 3].map(batch => ({
       batch,
       insert: domain.map(run => batchInsertPercent(run, batch)),
-      series: [...engines].map(engine => ({ engine, durations: domain.map(run => byBatch.get(batch)?.get(engine)?.get(run.commit_sha)) })),
+      series: [...engines].map(engine => {
+        const rows = domain.map(run => results.get(`${run.commit_sha}:${batch}:${engine}`));
+        return { engine, durations: rows.map(batchDuration), failures: rows.map(failureMessage) };
+      }),
     })),
   };
 }
@@ -98,7 +106,7 @@ export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'ref
   const byCommit = new Map<string, Map<string, Batch[]>>();
   const ids = new Set<string>();
   for (const row of batches) {
-    if (row.status !== 'succeeded' && row.status !== 'success') continue;
+    if (!succeeded(row)) continue;
     ids.add(row.engine);
     const engines = byCommit.get(row.commit_sha) ?? new Map<string, Batch[]>();
     engines.set(row.engine, [...(engines.get(row.engine) ?? []), row]);

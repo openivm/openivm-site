@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { openDataset } from './data.ts';
 import type { Batch, Dataset, Meter, Run } from './data.ts';
-import { batchHistory, DAY, date, engineInfo, findings, findingsTimeline, seconds, signed, summarize } from './metrics.ts';
+import { batchHistory, DAY, date, engineInfo, findings, findingsTimeline, seconds, signed, succeeded, summarize } from './metrics.ts';
 import type { Finding, Point, Trend } from './metrics.ts';
 import { Commits, Engines } from './details.tsx';
 import { BatchOverview } from './batch-overview.tsx';
@@ -30,8 +30,12 @@ function Icon({ name, size = 17 }: { name: keyof typeof icons; size?: number }) 
 }
 const pageNames = ['Overview', 'Engines', 'Commits', 'Heuristics', 'Signals', 'Data'] as const;
 type Page = typeof pageNames[number];
-const defaultSource = import.meta.env.VITE_PARQUET_URL ?? 'https://ivmbench.blob.core.windows.net/parquet/_server.parquet';
-const locationSource = () => new URLSearchParams(location.search).get('data') ?? defaultSource;
+const parquetRoot = 'https://ivmbench.blob.core.windows.net/parquet';
+const sources = {
+  10: import.meta.env.VITE_PARQUET_URL ?? `${parquetRoot}/_server.parquet`,
+  100: `${parquetRoot}/sf100/_server.parquet`,
+};
+const locationSource = () => new URLSearchParams(location.search).get('data') ?? undefined;
 function route() {
   const [name, query] = location.hash.slice(1).split('?');
   return { page: pageNames.find(p => p.toLowerCase() === name) ?? 'Overview', filters: new URLSearchParams(query) };
@@ -136,14 +140,25 @@ function SignalList({ items, select, expanded }: { items: Finding[]; select: (sh
 
 export default function App() {
   const [{ page, filters }, setRoute] = useState(route);
-  const [dataset, setDataset] = useState<Dataset>();
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [meter, setMeter] = useState<Meter>({ bytes: 0, requests: 0, size: 0 });
-  const [error, setError] = useState('');
-  const [loaded, setLoaded] = useState(false);
-  const [source, setSource] = useState<string | File>(locationSource);
+  const [storedDataset, setDataset] = useState<Dataset>();
+  const [storedRuns, setRuns] = useState<Run[]>([]);
+  const [storedBatches, setBatches] = useState<Batch[]>([]);
+  const [storedMeter, setMeter] = useState<Meter>({ bytes: 0, requests: 0, size: 0 });
+  const [storedError, setError] = useState('');
+  const [storedLoaded, setLoaded] = useState(false);
+  const [customSource, setCustomSource] = useState<string | File | undefined>(locationSource);
   const [reload, retry] = useState(0);
+  const scale = filters.get('scale') === '100' ? 100 : 10;
+  const source = customSource ?? sources[scale];
+  const request = useMemo(() => ({ source, reload }), [source, reload]);
+  const [started, setStarted] = useState<typeof request>();
+  const current = started === request;
+  const dataset = current ? storedDataset : undefined;
+  const runs = current ? storedRuns : [];
+  const batches = current ? storedBatches : [];
+  const meter = current ? storedMeter : { bytes: 0, requests: 0, size: 0 };
+  const loaded = current && storedLoaded;
+  const error = current ? storedError : '';
   const searchVersion = useRef(location.search);
   const search = useRef<HTMLInputElement>(null);
   const tabs = useRef<HTMLElement>(null);
@@ -156,17 +171,17 @@ export default function App() {
     setRoute(route());
     if (searchVersion.current !== location.search) {
       searchVersion.current = location.search;
-      setSource(locationSource());
+      setCustomSource(locationSource());
     }
   });
-  function choose(next: string | File, reset = false) {
+  function choose(next?: string | File) {
     const url = new URL(location.href);
-    if (typeof next === 'string' && !reset) url.searchParams.set('data', next);
+    if (typeof next === 'string') url.searchParams.set('data', next);
     else url.searchParams.delete('data');
     if (url.href !== location.href) { history.pushState(null, '', url); navigation.sync(); }
     searchVersion.current = location.search;
     if (next === source) retry(n => n + 1);
-    setSource(next);
+    setCustomSource(next);
   }
   const latest = runs.at(-1);
   const end = latest ? Date.parse(`${dateKey(latest.committed_at)}T00:00:00Z`) + DAY - 1 : 0;
@@ -189,20 +204,21 @@ export default function App() {
   }, [page]);
   useEffect(() => {
     const ctrl = new AbortController();
+    setStarted(request);
     setLoaded(false);
     setDataset(undefined);
     setRuns([]);
     setBatches([]);
     setMeter({ bytes: 0, requests: 0, size: 0 });
     setError('');
-    openDataset(source, setMeter, ctrl.signal).then(async data => {
+    openDataset(request.source, value => { if (!ctrl.signal.aborted) setMeter(value); }, ctrl.signal).then(async data => {
       const loaded = await data.read('run') as Run[];
       if (ctrl.signal.aborted) return;
       setDataset(data);
       setRuns(loaded.sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha)));
     }).catch(err => { if (!ctrl.signal.aborted) setError(err.message); });
     return () => ctrl.abort();
-  }, [source, reload]);
+  }, [request]);
   useEffect(() => {
     if (!dataset) return;
     let active = true;
@@ -210,7 +226,7 @@ export default function App() {
     setError('');
     const selectedTime = page === 'Signals' && selected ? runs.find(r => r.commit_sha === selected)?.committed_at : undefined;
     dataset.read('engine_batch', { since: Math.min(from, selectedTime ?? from) - 24 * DAY }, [
-      'status', 'duration_s', 'compute_cpu_time_s', 'peak_memory_mb', 'helper_over_visible', 'models_incremental',
+      'status', 'duration_s', 'error_message', 'compute_cpu_time_s', 'peak_memory_mb', 'helper_over_visible', 'models_incremental',
     ]).then(rows => {
       if (active) { setBatches(rows as Batch[]); setLoaded(true); }
     }).catch(err => { if (active) setError(err.message); });
@@ -224,11 +240,15 @@ export default function App() {
   const allSignals = useMemo(() => signalCommit ? findings(runs, batches, signalCommit.commit_sha) : [], [runs, batches, signalCommit]);
   const signals = allSignals.filter(s => matches(s.engine, s.point.run));
   const inWindow = useMemo(() => runs.filter(r=>r.committed_at>=from),[runs,from]);
+  const observed = useMemo(() => batches.filter(row => succeeded(row) || row.status === 'failed'), [batches]);
+  const engines = useMemo(() => [...new Set(observed.map(row => row.engine))], [observed]);
   const overviewHistory = page === 'Overview' ? batchHistory(inWindow, batches, matches, q.trim().toLowerCase()) : undefined;
   const selectedBatch = Number(filters.get('batch')) || 1;
   const timeline = useMemo(() => page==='Signals' ? findingsTimeline(runs,batches,new Set(inWindow.map(r=>r.commit_sha))) : new Map<string,Finding[]>(),[page,runs,batches,inWindow]);
-  const count = overviewHistory?.domain.length ?? new Set(series.flatMap(s => s.points.map(p => p.run.commit_sha))).size;
-  const engineCount = overviewHistory?.engines.length ?? series.length;
+  const scopedRuns = new Map(inWindow.map(run => [run.commit_sha, run]));
+  const scopedBatches = observed.filter(row => scopedRuns.has(row.commit_sha) && matches(row.engine, scopedRuns.get(row.commit_sha)));
+  const count = overviewHistory?.domain.length ?? new Set(scopedBatches.map(row => row.commit_sha)).size;
+  const engineCount = overviewHistory?.engines.length ?? new Set(scopedBatches.map(row => row.engine)).size;
   const commit = runs.find(r => r.commit_sha === selected);
   const nav = (name: string, change?: Record<string, string>) => href(pageNames.find(p => p.toLowerCase() === name) ?? 'Overview', filters, change);
   const select = (sha: string) => setFilter(page, filters, { commit: sha });
@@ -247,18 +267,24 @@ export default function App() {
           </nav>
           <div><div class="eyebrow">IVM BENCH <span> / </span> {page.toUpperCase()}</div><h1>{page === 'Overview' ? 'Performance overview' : page === 'Signals' ? 'Performance signals' : page}</h1></div>
         </div>
-        <div class="controls">{page !== 'Data' && <>
+        <div class="controls">
+          <div class="segments" role="group" aria-label="Benchmark scale">
+            {([10, 100] as const).map(n => <button key={n} type="button" disabled={customSource !== undefined} aria-pressed={customSource === undefined && scale === n}
+              onClick={() => scale !== n && setFilter(page, filters, { scale: n === 10 ? '' : String(n), commit: '', compare: '' })}>SF{n}</button>)}
+          </div>
+          {customSource !== undefined && <a class="reset" href={nav('data')}>Custom source</a>}
+          {page !== 'Data' && <>
           <label class="search"><Icon name="search" size={15} /><input ref={search} aria-label="Search engines and commits" placeholder="Search engine or commit" value={q}
             onInput={e => setFilter(page, filters, { q: e.currentTarget.value }, true)} /><kbd>Ctrl K</kbd></label>
           <div class="segments" aria-label="Date window">{[14, 30, 60].map(n => <button key={n} aria-pressed={range === n} onClick={() => setFilter(page, filters, { range: n === 30 ? '' : `${n}` })}>{n} d</button>)}</div>
-          <a class="reset" href={`#${page.toLowerCase()}`}>Reset filters</a></>}
+          <a class="reset" href={href(page, new URLSearchParams(), { scale: scale === 100 ? '100' : '' })}>Reset filters</a></>}
           <span class="asof">{latest ? <><i /> as of {stamp(latest.committed_at)}</> : 'Awaiting snapshot'}</span>
           {dataset && <span class="dataset">{dataset.report.dataset === 'synthetic' ? 'SYNTHETIC' : 'LIVE'}</span>}
         </div>
       </header>
       <div class="content">
         {page === 'Data' ? <DataSource source={source} dataset={dataset} meter={meter} runs={runs} loading={!loaded && !error} error={error}
-          choose={choose} reset={() => choose(defaultSource, true)} canReset={source !== defaultSource || new URLSearchParams(location.search).has('data')} />
+          choose={choose} reset={() => choose()} canReset={customSource !== undefined} />
           : error ? <section class="panel state" role="alert"><h2>{error.startsWith('No published runs') ? 'No published runs' : 'Cannot load the dataset'}</h2><p>{error}</p><div class="state-actions"><button class="control" onClick={() => retry(n => n + 1)}>Reload dataset</button><a class="control" href={nav('data')}>Change data source</a></div></section>
           : !loaded ? <section class="panel state" role="status"><h2>Loading benchmark history</h2><p>Reading Parquet metadata and recent engine batches.</p></section>
           : !latest || !batches.length ? <section class="panel state"><h2>No published runs</h2><p>The Parquet file has no engine results to display.</p></section>
@@ -291,17 +317,17 @@ export default function App() {
             </>}
             {dataset && (page === 'Engines' || page === 'Commits') && (() => {
               const Component = page === 'Engines' ? Engines : Commits;
-              return <Component dataset={dataset} runs={runs} run={commit ?? latest} from={from} engines={totalSeries.map(s => s.engine)} filters={filters} nav={nav} query={q} />;
+              return <Component dataset={dataset} runs={runs} run={commit ?? latest} from={from} engines={engines} filters={filters} nav={nav} query={q} />;
             })()}
-            {dataset && page === 'Heuristics' && <Heuristics dataset={dataset} runs={runs} run={commit ?? latest} engines={totalSeries.map(s => s.engine)} filters={filters} nav={nav} query={q} />}
+            {dataset && page === 'Heuristics' && <Heuristics dataset={dataset} runs={runs} run={commit ?? latest} engines={engines} filters={filters} nav={nav} query={q} />}
             {dataset && page === 'Signals' && <div class="detail-stack">
-              <SignalEvidence dataset={dataset} runs={runs} run={commit ?? latest} engines={totalSeries.map(s => s.engine)} filters={filters} nav={nav} signals={signals} timeline={timeline} inWindow={inWindow}
+              <SignalEvidence dataset={dataset} runs={runs} run={commit ?? latest} engines={engines} filters={filters} nav={nav} signals={signals} timeline={timeline} inWindow={inWindow}
                 feed={<section class="panel"><div class="panel-head">{heading('Performance signals', 'Grouped by engine · trailing 10 comparable runs', 'Signals')}</div>
                   {signals.length ? [...new Set(signals.map(s=>s.engine))].map(id=><div key={id}><div class="group-heading">{engineInfo(id)[0]}</div><SignalList items={signals.filter(s=>s.engine===id)} select={select} expanded /></div>) : <SignalList items={[]} select={select} />}</section>} />
             </div>}
           </>}
       </div>
-      <div class="dashboard-footer"><span><Icon name="Data" size={13} /> Only successful runs are published.</span>{meter.size > 0 && <span class="meter" aria-label="Parquet range request meter">{meter.requests} range requests, {(meter.bytes / 1024).toFixed(1)} KB fetched, {(meter.bytes / meter.size * 100).toFixed(1)}% of file</span>}</div>
+      <div class="dashboard-footer"><span><Icon name="Data" size={13} /> Timings include only successful batches.</span>{meter.size > 0 && <span class="meter" aria-label="Parquet range request meter">{meter.requests} range requests, {(meter.bytes / 1024).toFixed(1)} KB fetched, {(meter.bytes / meter.size * 100).toFixed(1)}% of file</span>}</div>
     </div>
    </div>
   </div>;

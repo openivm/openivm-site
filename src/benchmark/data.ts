@@ -12,7 +12,6 @@ export interface Meter { bytes: number; requests: number; size: number; ranges?:
 const sections = Object.keys(contract.sections) as Section[];
 const eager: Section[] = ['run', 'engine_batch'];
 const fields = (section: Section) => ({ ...contract.common, ...contract.sections[section] });
-const optionalRunColumns = Object.entries(contract.optional.run);
 const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
 
 export function epoch(value: unknown): number {
@@ -158,9 +157,13 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
   const cached = new Map<string, Promise<Row[]>>();
   async function read(section: Section, filter: { since?: number; at?: number; sha?: string } = {}, selected?: string[]) {
     if (!report.panels.has(section)) return [];
-    const optional = section === 'run' ? optionalRunColumns.filter(([name, type]) =>
-      matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name) : [];
-    const columns = selected ? [...new Set([...core, ...selected])] : [...Object.keys(fields(section)), ...optional];
+    const optionalFields = section === 'run' || section === 'engine_batch' ? Object.entries(contract.optional[section]) : [];
+    const optional = new Set(optionalFields.filter(([name, type]) =>
+      matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name));
+    const required = fields(section);
+    const columns = selected
+      ? [...new Set([...core, ...selected.filter(name => Object.hasOwn(required, name) || optional.has(name))])]
+      : [...Object.keys(required), ...optional];
     const results: Row[] = [];
     const groups = planGroups(metadata, section, filter);
     for (let i = 0; i < groups.length; i += 4) {
