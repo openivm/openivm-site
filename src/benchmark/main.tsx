@@ -289,7 +289,7 @@ export default function App() {
       <div class="content">
         {sf100 && <aside class="banner scale-note" aria-label="SF100 engine coverage">
           <div><strong>SF100 engine coverage</strong>
-            <p>DBSP.NET, RisingWave, and the Materialize Emulator could not complete SF100 on the same host. Adding them to SF100 requires further work by engine experts on the engine source code or configuration.</p>
+            <p>SF100 currently covers five engines. In the same-host trial, DBSP.NET failed, RisingWave did not complete, and the Materialize Emulator was not attempted. Expanding coverage requires further engine source-code or configuration work and validation by engine experts.</p>
           </div>
         </aside>}
         {page === 'Data' ? <DataSource source={source} dataset={dataset} meter={meter} runs={runs} loading={!loaded && !error} error={error}
