@@ -13,10 +13,19 @@ test('reads optional crash text in full and projected batch reads, including leg
       const batches = await data.read('engine_batch', {}, columns);
       if (name === 'one-commit.parquet') assert.ok(batches.length > 0 && batches.every(row => !Object.hasOwn(row, 'error_message')));
       else assert.deepEqual(batches.filter(row => row.status === 'failed').map(row => [row.duration_s, row.error_message]), [
-        [null, 'Startup: <worker> exited before readiness'], [null, 'Batch 1: worker ran out of memory'],
+        [null, 'Startup: <worker> exited before readiness'], [null, 'Batch 1: worker ran out of memory'], [null, 'Out-of-scope failure fixture'],
       ]);
     }
   }
+});
+
+test('drops out-of-scope rows without inventing results for missing engines or batches', async () => {
+  const name = 'sf100-failures.parquet';
+  const file = new File([await readFile(`.benchmark-fixtures/${name}`)], name);
+  const data = await openDataset(file, () => {}, undefined, new Set(['spark', 'spark-openivm', 'duckdb', 'duckdb-openivm', 'feldera']));
+  const batches = await data.read('engine_batch');
+  assert.deepEqual(batches.filter(row => row.status === 'failed').map(row => row.engine), ['feldera', 'duckdb']);
+  assert.deepEqual(batches.filter(row => row.engine === 'feldera').map(row => [row.batch, row.status]), [[1, 'failed'], [2, 'not_run']]);
 });
 
 test('validates fixture and rejects incompatible version and physical types', async () => {

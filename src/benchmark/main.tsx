@@ -35,6 +35,7 @@ const sources = {
   10: import.meta.env.VITE_PARQUET_URL ?? `${parquetRoot}/_server.parquet`,
   100: `${parquetRoot}/sf100/_server.parquet`,
 };
+const sf100Engines = new Set(['spark', 'spark-openivm', 'duckdb', 'duckdb-openivm', 'feldera']);
 const locationSource = () => new URLSearchParams(location.search).get('data') ?? undefined;
 function route() {
   const [name, query] = location.hash.slice(1).split('?');
@@ -139,7 +140,7 @@ function SignalList({ items, select, expanded }: { items: Finding[]; select: (sh
 }
 
 export default function App() {
-  const [{ page, filters }, setRoute] = useState(route);
+  const [{ page, filters: routeFilters }, setRoute] = useState(route);
   const [storedDataset, setDataset] = useState<Dataset>();
   const [storedRuns, setRuns] = useState<Run[]>([]);
   const [storedBatches, setBatches] = useState<Batch[]>([]);
@@ -148,9 +149,12 @@ export default function App() {
   const [storedLoaded, setLoaded] = useState(false);
   const [customSource, setCustomSource] = useState<string | File | undefined>(locationSource);
   const [reload, retry] = useState(0);
-  const scale = filters.get('scale') === '100' ? 100 : 10;
+  const scale = routeFilters.get('scale') === '100' ? 100 : 10;
+  const sf100 = customSource === undefined && scale === 100;
+  const filters = new URLSearchParams(routeFilters);
+  if (sf100 && !sf100Engines.has(filters.get('engine') ?? '')) filters.delete('engine');
   const source = customSource ?? sources[scale];
-  const request = useMemo(() => ({ source, reload }), [source, reload]);
+  const request = useMemo(() => ({ source, reload, engineScope: sf100 ? sf100Engines : undefined }), [source, reload, sf100]);
   const [started, setStarted] = useState<typeof request>();
   const current = started === request;
   const dataset = current ? storedDataset : undefined;
@@ -211,7 +215,7 @@ export default function App() {
     setBatches([]);
     setMeter({ bytes: 0, requests: 0, size: 0 });
     setError('');
-    openDataset(request.source, value => { if (!ctrl.signal.aborted) setMeter(value); }, ctrl.signal).then(async data => {
+    openDataset(request.source, value => { if (!ctrl.signal.aborted) setMeter(value); }, ctrl.signal, request.engineScope).then(async data => {
       const loaded = await data.read('run') as Run[];
       if (ctrl.signal.aborted) return;
       setDataset(data);
@@ -270,7 +274,7 @@ export default function App() {
         <div class="controls">
           <div class="segments" role="group" aria-label="Benchmark scale">
             {([10, 100] as const).map(n => <button key={n} type="button" disabled={customSource !== undefined} aria-pressed={customSource === undefined && scale === n}
-              onClick={() => scale !== n && setFilter(page, filters, { scale: n === 10 ? '' : String(n), commit: '', compare: '' })}>SF{n}</button>)}
+              onClick={() => scale !== n && setFilter(page, filters, { scale: n === 10 ? '' : String(n), engine: n === 100 && !sf100Engines.has(engine) ? '' : engine, commit: '', compare: '' })}>SF{n}</button>)}
           </div>
           {customSource !== undefined && <a class="reset" href={nav('data')}>Custom source</a>}
           {page !== 'Data' && <>
@@ -283,6 +287,11 @@ export default function App() {
         </div>
       </header>
       <div class="content">
+        {sf100 && <aside class="banner scale-note" aria-label="SF100 engine coverage">
+          <div><strong>SF100 engine coverage</strong>
+            <p>DBSP.NET, RisingWave, and the Materialize Emulator could not complete SF100 on the same host. Adding them to SF100 requires further work by engine experts on the engine source code or configuration.</p>
+          </div>
+        </aside>}
         {page === 'Data' ? <DataSource source={source} dataset={dataset} meter={meter} runs={runs} loading={!loaded && !error} error={error}
           choose={choose} reset={() => choose()} canReset={customSource !== undefined} />
           : error ? <section class="panel state" role="alert"><h2>{error.startsWith('No published runs') ? 'No published runs' : 'Cannot load the dataset'}</h2><p>{error}</p><div class="state-actions"><button class="control" onClick={() => retry(n => n + 1)}>Reload dataset</button><a class="control" href={nav('data')}>Change data source</a></div></section>

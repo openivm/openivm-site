@@ -181,9 +181,10 @@ const scale100 = { workload: 'tpc-di/standard/sf100' };
 failureRun.run = [{ ...sourceRun, ...scale100, scale_factor: 100, experiments_file: 'gci-sf100-local-engines.json', subject: 'SF100 failure fixture' }];
 const firstBatch = runs.at(-1).engine_batch.find(row => row.batch === 1 && row.engine === 'spark');
 failureRun.engine_batch = [
-  firstBatch,
+  ...runs.at(-1).engine_batch.filter(row => ['spark', 'spark-openivm', 'duckdb-openivm'].includes(row.engine)),
   { ...firstBatch, engine: 'feldera', status: 'failed', duration_s: null, error_message: 'Startup: <worker> exited before readiness' },
-  { ...firstBatch, engine: 'risingwave', status: 'failed', duration_s: null, error_message: 'Batch 1: worker ran out of memory' },
+  { ...firstBatch, engine: 'duckdb', status: 'failed', duration_s: null, error_message: 'Batch 1: worker ran out of memory' },
+  { ...firstBatch, engine: 'dbspnet', status: 'failed', duration_s: null, error_message: 'Out-of-scope failure fixture' },
   { ...firstBatch, engine: 'feldera', batch: 2, status: 'not_run', duration_s: null },
 ];
 writeDashboard(fileURLToPath(new URL("sf100-failures.parquet", folder)), [failureRun], { ...metadata, ...scale100 });

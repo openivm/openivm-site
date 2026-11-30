@@ -111,7 +111,7 @@ async function request(url: string, init: RequestInit) {
   }
 }
 
-export async function openDataset(source: string | File, update: (meter: Meter) => void, signal?: AbortSignal) {
+export async function openDataset(source: string | File, update: (meter: Meter) => void, signal?: AbortSignal, engineScope?: ReadonlySet<string>) {
   const meter: Meter = { requests: 0, bytes: 0, size: 0, ranges: [] };
   let etag: string | null = null;
   let file: AsyncBuffer;
@@ -187,12 +187,13 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
         if (section === 'engine_batch' && (typeof row.engine !== 'string' || typeof row.batch !== 'number' || !Number.isInteger(row.batch) || row.batch < 1)) {
           throw new Error('Schema mismatch: batch rows require an engine and a positive batch number.');
         }
+        if (section !== 'run' && engineScope && typeof row.engine === 'string' && !engineScope.has(row.engine)) continue;
         results.push({ ...row, committed_at: at });
       }
     }
     return results;
   }
-  return { read, report, etag, size: meter.size, source, layout:parquetLayout(metadata,meter.size) };
+  return { read, report, etag, size: meter.size, source, engineScope, layout:parquetLayout(metadata,meter.size) };
 }
 
 export type Dataset = Awaited<ReturnType<typeof openDataset>>;

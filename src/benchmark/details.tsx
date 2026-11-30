@@ -357,7 +357,7 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
       <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
       <div><small>Pull request</small>{runLink && pr ? <a href={`${new URL(runLink).origin}${new URL(runLink).pathname.split('/actions/runs/')[0]}/pull/${pr}`} target="_blank" rel="noopener noreferrer">#{pr} ↗</a> : <strong>{pr ? `#${pr}` : '—'}</strong>}</div>
       <div><small>Workflow run</small>{runLink ? <a href={runLink} target="_blank" rel="noopener noreferrer">GitHub run ↗</a> : <strong>{text(run.run_id)}</strong>}</div>
-    </div><div class="detail-controls">{[...versions(run)].map(([id,version])=><span class="badge" key={id}><EngineIcon id={id} /> {engineInfo(id)[0]} · {version}</span>)}</div>
+    </div><div class="detail-controls">{[...versions(run)].filter(([id]) => !dataset.engineScope || dataset.engineScope.has(id)).map(([id,version])=><span class="badge" key={id}><EngineIcon id={id} /> {engineInfo(id)[0]} · {version}</span>)}</div>
   </Panel>}<Panel title={detail ? 'Engine × batch' : 'Published commits'} note={detail ? 'Wall clock · change vs comparison commit' : `${visible.length} in scope · batches 2 + 3 delta vs previous comparable commit`}>
     <ReadState state={history} />
     {detail ? <><div class="detail-controls"><a class="control" href={nav('commits', { commit: '', compare: '' })}>All commits</a>
