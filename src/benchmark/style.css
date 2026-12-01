@@ -61,6 +61,8 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .banner { background: var(--banner); color: var(--red); border: 1px solid var(--red-line); border-radius: 9px; min-height: 71px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 14px; }
 .banner > svg { flex: 0 0 auto; }
 .banner.quiet { color: var(--green); background: var(--green-fill); border-color: var(--border); }
+.banner.scale-note { color: var(--text); background: var(--soft); border-color: var(--border); min-height: 0; }
+.scale-note p { margin: 4px 0 0; color: var(--muted); }
 .banner-label { margin-left: 9px; font-size: 12px; }
 .banner a { margin-left: auto; color: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .banner a span { margin-left: 4px; }
@@ -118,7 +120,10 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .crosshair { stroke: var(--muted); stroke-dasharray: 2 3; }
 .plot-line { stroke-width: 1.55; }
 [data-theme="dark"] .plot-line, [data-theme="dark"] .spark polyline, [data-theme="dark"] .legend i { filter: brightness(1.35); }
-.batch-targets { position: absolute; top: 14px; height: 120px; }
+.batch-targets { position: absolute; top: 14px; }
+.batch-failure-mark path { fill: none; stroke: #e74654; stroke-width: 4; stroke-linecap: round; }
+.batch-failure-mark text { fill: #e74654; font-weight: 700; }
+.batch-failure-message { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .batch-target { position: absolute; top: 0; height: 100%; background: transparent; border: 0; padding: 0; cursor: crosshair; }
 .batch-target:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; border-radius: 2px; }
 .batch-tooltip { z-index: 3; pointer-events: none; position: absolute; top: 5px; width: min(230px, 44%); background: var(--card); border: 1px solid var(--border); padding: 7px 9px; font-size: 11px; border-radius: 6px; transform: translateX(9px); }

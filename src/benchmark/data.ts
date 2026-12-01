@@ -12,7 +12,6 @@ export interface Meter { bytes: number; requests: number; size: number; ranges?:
 const sections = Object.keys(contract.sections) as Section[];
 const eager: Section[] = ['run', 'engine_batch'];
 const fields = (section: Section) => ({ ...contract.common, ...contract.sections[section] });
-const optionalRunColumns = Object.entries(contract.optional.run);
 const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
 
 export function epoch(value: unknown): number {
@@ -112,7 +111,7 @@ async function request(url: string, init: RequestInit) {
   }
 }
 
-export async function openDataset(source: string | File, update: (meter: Meter) => void, signal?: AbortSignal) {
+export async function openDataset(source: string | File, update: (meter: Meter) => void, signal?: AbortSignal, engineScope?: ReadonlySet<string>) {
   const meter: Meter = { requests: 0, bytes: 0, size: 0, ranges: [] };
   let etag: string | null = null;
   let file: AsyncBuffer;
@@ -158,9 +157,13 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
   const cached = new Map<string, Promise<Row[]>>();
   async function read(section: Section, filter: { since?: number; at?: number; sha?: string } = {}, selected?: string[]) {
     if (!report.panels.has(section)) return [];
-    const optional = section === 'run' ? optionalRunColumns.filter(([name, type]) =>
-      matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name) : [];
-    const columns = selected ? [...new Set([...core, ...selected])] : [...Object.keys(fields(section)), ...optional];
+    const optionalFields = section === 'run' || section === 'engine_batch' ? Object.entries(contract.optional[section]) : [];
+    const optional = new Set(optionalFields.filter(([name, type]) =>
+      matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name));
+    const required = fields(section);
+    const columns = selected
+      ? [...new Set([...core, ...selected.filter(name => Object.hasOwn(required, name) || optional.has(name))])]
+      : [...Object.keys(required), ...optional];
     const results: Row[] = [];
     const groups = planGroups(metadata, section, filter);
     for (let i = 0; i < groups.length; i += 4) {
@@ -184,12 +187,13 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
         if (section === 'engine_batch' && (typeof row.engine !== 'string' || typeof row.batch !== 'number' || !Number.isInteger(row.batch) || row.batch < 1)) {
           throw new Error('Schema mismatch: batch rows require an engine and a positive batch number.');
         }
+        if (section !== 'run' && engineScope && typeof row.engine === 'string' && !engineScope.has(row.engine)) continue;
         results.push({ ...row, committed_at: at });
       }
     }
     return results;
   }
-  return { read, report, etag, size: meter.size, source, layout:parquetLayout(metadata,meter.size) };
+  return { read, report, etag, size: meter.size, source, engineScope, layout:parquetLayout(metadata,meter.size) };
 }
 
 export type Dataset = Awaited<ReturnType<typeof openDataset>>;

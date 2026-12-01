@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Dataset, Row, Run, Section } from './data.ts';
-import { date, engineInfo, findings, median, seconds, signed, summarize } from './metrics.ts';
+import { batchDuration, date, engineInfo, failureMessage, findings, median, seconds, signed, succeeded, summarize } from './metrics.ts';
 import { epoch } from './data.ts';
 import type { Batch } from './data.ts';
 import { EngineIcon, EngineMarker } from './engine-icon.tsx';
@@ -179,9 +179,11 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
   const incrementalCount = num(thirdBatch?.models_incremental);
   const modelCount = num(thirdBatch?.models_total);
   const failedCount = num(thirdBatch?.models_failed);
-  const active = current.find(r => r.batch === batch);
+  const selectedBatch = current.find(r => r.batch === batch);
+  const failure = failureMessage(selectedBatch);
+  const active = succeeded(selectedBatch) ? selectedBatch : undefined;
   const runMap = new Map(runs.map(r => [r.commit_sha, r]));
-  const history = archive.rows.filter(r => r.engine === engine && num(r.committed_at)! >= from).sort((a, b) => num(a.committed_at)! - num(b.committed_at)!);
+  const history = archive.rows.filter(r => succeeded(r) && r.engine === engine && num(r.committed_at)! >= from).sort((a, b) => num(a.committed_at)! - num(b.committed_at)!);
   const color = engineInfo(engine)[2];
   const versionMarks = runs.flatMap((r, i) => {
     const version = versions(r).get(engine);
@@ -192,13 +194,13 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
   const activeFindings = findings(runs, archive.rows as Batch[], run.commit_sha);
   const fleet = engines.map(id => {
     const rows = details.rows.filter(r => r.engine === id);
-    const first = rows.find(r => r.batch === 1), second = rows.find(r => r.batch === 2), third = rows.find(r => r.batch === 3);
-    const values = rows.map(r => num(r.duration_s) ?? 0);
+    const [first, second, third] = [1, 2, 3].map(batch => rows.find(r => r.batch === batch && succeeded(r)));
+    const values = [first, second, third].map(batchDuration);
     const trend = samples.find(s => s.engine === id)?.points ?? [];
     const p = trend.find(s => s.run.commit_sha === run.commit_sha);
     const cpu = [second, third].map(r => num(r?.compute_cpu_time_s));
     return { id, values, point: p, trend: trend.filter(p => p.run.committed_at >= from), third,
-      metrics: [num(first?.duration_s), p?.value, cpu.every(v => v !== undefined) ? cpu[0]! + cpu[1]! : undefined,
+      metrics: [batchDuration(first), p?.value, cpu.every(v => v !== undefined) ? cpu[0]! + cpu[1]! : undefined,
         num(third?.peak_memory_mb), num(third?.helper_over_visible), num(third?.models_incremental)] };
   });
   const scopedModels = (rows: Row[]) => rows.filter(r => r.engine === engine && r.batch === batch);
@@ -228,7 +230,7 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
     };
     return [...(previous ? [series(priorResources.rows, previous, 'Previous commit', true)] : []), series(sampled, run, 'Selected commit')];
   };
-  const reference = (field: string) => median(archive.rows.filter(r => r.engine === engine && r.batch === batch && num(r.committed_at)! < run.committed_at
+  const reference = (field: string) => median(archive.rows.filter(r => succeeded(r) && r.engine === engine && r.batch === batch && num(r.committed_at)! < run.committed_at
     && runMap.get(text(r.commit_sha))?.workload === run.workload)
     .sort((a,b) => num(b.committed_at)! - num(a.committed_at)!).slice(0, 10).flatMap(r => typeof r[field] === 'bigint' ? [Number(r[field])] : num(r[field]) === undefined ? [] : [num(r[field])!]));
   const visible = engines.filter(id => `${id} ${engineInfo(id)[0]}`.toLowerCase().includes(query.toLowerCase()));
@@ -244,13 +246,13 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
       </div> : <div class="fleet-grid">{fleet.filter(f => visible.includes(f.id)).map(f => {
         const { id, point, trend, third } = f;
         const total = num(third?.models_total), inc = num(third?.models_incremental);
-        const max = Math.max(.01, ...f.values), peak = Math.max(.01, ...trend.map(p => p.value));
+        const max = Math.max(.01, ...f.values.filter(n => n !== undefined)), peak = Math.max(.01, ...trend.map(p => p.value));
         const delta = point?.delta;
         const signalCount = activeFindings.filter(s => s.engine === id).length;
         return <a class="fleet-card" style={{ '--engine': engineInfo(id)[2] }} href={nav('engines', { engine: id })} key={id}><div class="fleet-heading"><EngineTag id={id} />{versions(run).get(id) && <span class="badge">v{versions(run).get(id)}</span>}</div>
           <div class="fleet-heading"><div class="reading"><strong>{point ? seconds(point.value) : '—'}</strong><span>s · batches 2 + 3</span></div><b class={`delta ${delta === undefined ? 'flat' : delta > 0 ? 'slow' : 'fast'}`}>{fmtDelta(delta)}</b></div>
           <svg class="fleet-spark" viewBox="0 0 160 25" preserveAspectRatio="none" aria-label="Combined duration history, batches 2 and 3"><polyline class="plot-line" fill="none" stroke="var(--engine)" points={trend.map((p,i) => `${i * 160 / Math.max(1, trend.length - 1)},${24 - p.value / peak * 22}`).join(' ')} />{trend.length > 0 && <EngineMarker id={id} x={151} y={Math.max(9, Math.min(16, 24 - trend.at(-1)!.value / peak * 22))} color={engineInfo(id)[2]} />}</svg>
-          <div class="fleet-batches">{f.values.map((n,i) => <div key={i} title={`Batch ${i + 1} · ${fmt(n,'s')}`}><span>B{i + 1}</span><div class="bar-track"><i style={{width:`${100*n/max}%`}} /></div></div>)}</div>
+          <div class="fleet-batches">{f.values.map((n,i) => <div key={i} title={`Batch ${i + 1} · ${fmt(n,'s')}`}><span>B{i + 1}</span><div class="bar-track">{n !== undefined && <i style={{width:`${100*n/max}%`}} />}</div></div>)}</div>
           <div class="fleet-heading muted"><span>{fmt(num(third?.peak_memory_mb), 'MB')} peak</span><span>{signalCount} {signalCount === 1 ? 'signal' : 'signals'}</span></div>
           <div class="fleet-heading muted"><span>{inc === undefined || total === undefined ? 'Coverage not recorded' : isFullRefreshBaseline(id, inc) ? 'n/a · full refresh' : `${inc} / ${total} incremental`}</span><span class="fleet-arrow">→</span></div>
           {inc !== undefined && total !== undefined && <div class="bar-track"><i style={{width:`${total ? inc / total * 100 : 0}%`}} /></div>}
@@ -279,6 +281,7 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
           <Breakdown values={[[incrementalCount,'Incremental','#159375'],[Math.max(0,modelCount-incrementalCount-failedCount),'Full refresh','#b78032'],[failedCount,'Failed','#c43957']]} unit="models" />}</Panel></div>
       <Panel title="Batch measurements" note="Select a batch to scope the evidence">
         <div class="detail-controls">{[...new Set(current.map(r => Number(r.batch)))].sort((a,b) => a-b).map(n => <a class={`control${n === batch ? ' current' : ''}`} key={n} href={nav('engines', { batch: `${n}` })}>Batch {n}</a>)}</div>
+        {failure && <p class="empty batch-failure-message"><strong class="red">Failed:</strong> {failure}</p>}
         <div class="fact-grid">{[
           ['Duration','duration_s','s'], ['CPU time','compute_cpu_time_s','CPU s'], ['Peak memory','peak_memory_mb','MB'],
           ['Helper / visible','helper_over_visible','×'], ['Visible output','visible_output_bytes','B'], ['Helper state','helper_data_bytes','B'],
@@ -328,7 +331,7 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
   }
   const refresh = (sha: string, id: string) => {
     const rows = grouped.get(sha);
-    const a = num(rows?.get(`${id}:2`)?.duration_s), b = num(rows?.get(`${id}:3`)?.duration_s);
+    const a = batchDuration(rows?.get(`${id}:2`)), b = batchDuration(rows?.get(`${id}:3`));
     return a === undefined || b === undefined ? undefined : a + b;
   };
   const branch = filters.get('branch') ?? '';
@@ -343,6 +346,7 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
   }
   const scope = (rows: Row[]) => rows.filter(r => r.engine === engine && r.batch === batch);
   const batchNumbers = [...new Set([...(grouped.get(run.commit_sha)?.values() ?? [])].map(r => Number(r.batch)))].sort((a,b)=>a-b);
+  const selectedFailure = failureMessage(grouped.get(run.commit_sha)?.get(`${engine}:${batch}`));
   const tone = (d: number | undefined) => d === undefined ? 'missing' : d >= 6 ? 'slow' : d <= -6 ? 'fast' : 'steady';
   const tint = (d:number|undefined) => ({'--strength':`${Math.min(32,8+Math.abs(d??0)*.55)}%`});
   const runLink = githubRunUrl(run);
@@ -353,7 +357,7 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
       <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
       <div><small>Pull request</small>{runLink && pr ? <a href={`${new URL(runLink).origin}${new URL(runLink).pathname.split('/actions/runs/')[0]}/pull/${pr}`} target="_blank" rel="noopener noreferrer">#{pr} ↗</a> : <strong>{pr ? `#${pr}` : '—'}</strong>}</div>
       <div><small>Workflow run</small>{runLink ? <a href={runLink} target="_blank" rel="noopener noreferrer">GitHub run ↗</a> : <strong>{text(run.run_id)}</strong>}</div>
-    </div><div class="detail-controls">{[...versions(run)].map(([id,version])=><span class="badge" key={id}><EngineIcon id={id} /> {engineInfo(id)[0]} · {version}</span>)}</div>
+    </div><div class="detail-controls">{[...versions(run)].filter(([id]) => !dataset.engineScope || dataset.engineScope.has(id)).map(([id,version])=><span class="badge" key={id}><EngineIcon id={id} /> {engineInfo(id)[0]} · {version}</span>)}</div>
   </Panel>}<Panel title={detail ? 'Engine × batch' : 'Published commits'} note={detail ? 'Wall clock · change vs comparison commit' : `${visible.length} in scope · batches 2 + 3 delta vs previous comparable commit`}>
     <ReadState state={history} />
     {detail ? <><div class="detail-controls"><a class="control" href={nav('commits', { commit: '', compare: '' })}>All commits</a>
@@ -364,9 +368,11 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
     </div><div class="table-wrap"><table class="data-table"><thead><tr><th>Engine</th>{batchNumbers.map(n => <th key={n}>Batch {n}</th>)}</tr></thead><tbody>
       {engines.map(id => <tr key={id}><th><EngineTag id={id} /></th>{batchNumbers.map(n => {
         const k = `${id}:${n}`;
-        const value = num(grouped.get(run.commit_sha)?.get(k)?.duration_s);
-        const delta = pct(value, num(other ? grouped.get(other.commit_sha)?.get(k)?.duration_s : undefined));
-        return <td key={n}><a class={`heat-cell matrix-cell ${tone(delta)}${id === engine && n === batch ? ' selected' : ''}`} style={tint(delta)} href={nav('commits', { engine: id, batch: `${n}` })}>{fmt(value, 's')} <small>{delta && Math.abs(delta)>=.5 ? delta > 0 ? '↑ ' : '↓ ' : ''}{fmtDelta(delta)}</small></a></td>;
+        const row = grouped.get(run.commit_sha)?.get(k);
+        const failure = failureMessage(row);
+        const value = batchDuration(row);
+        const delta = pct(value, batchDuration(other ? grouped.get(other.commit_sha)?.get(k) : undefined));
+        return <td key={n}><a class={`heat-cell matrix-cell ${tone(delta)}${id === engine && n === batch ? ' selected' : ''}`} style={tint(delta)} href={nav('commits', { engine: id, batch: `${n}` })}>{failure ? <strong class="red">Failed</strong> : <>{fmt(value, 's')} <small>{delta && Math.abs(delta)>=.5 ? delta > 0 ? '↑ ' : '↓ ' : ''}{fmtDelta(delta)}</small></>}</a></td>;
       })}</tr>)}
     </tbody></table></div></> : <><div class="detail-controls"><div class="segments small" aria-label="Branch type">{[['','All'],['main','Main'],['pr','Pull requests']].map(([key,title])=><a key={key} class={key===branch?'current':''} aria-current={key===branch?'true':undefined} href={nav('commits',{branch:key})}>{title}</a>)}</div></div>
     <div class="table-wrap"><table class="data-table commit-list"><thead><tr><th>Commit</th><th>Author</th><th>Branch</th><th>PR</th><th>UTC day</th>
@@ -378,6 +384,9 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
       })}</tr>)}
     </tbody></table>{!visible.length && <p class="empty">No matching commits in this date range.</p>}</div></>}
   </Panel>
+  {detail && selectedFailure && <Panel title={`${engineInfo(engine)[0]} · Batch ${batch} failed`}>
+    <p class="empty batch-failure-message">{selectedFailure}</p>
+  </Panel>}
   {detail && <div class="detail-pair">
     {dataset.report.panels.has('model') && <Panel title="Model timing waterfall" note={`${engineInfo(engine)[0]} · batch ${batch} · duration ranked`}><ReadState state={models} /><ReadState state={baseline} /><ModelBars rows={scope(models.rows)} baseline={scope(baseline.rows)} /></Panel>}
     {dataset.report.panels.has('lineage') && <Panel title="Model lineage" note={`${engineInfo(engine)[0]} · focus a node to trace dependencies`}><ReadState state={lineage} /><Lineage key={`${run.commit_sha}:${engine}`} rows={lineage.rows.filter(r => r.engine === engine)} models={scope(models.rows)} baseline={scope(baseline.rows)} /></Panel>}

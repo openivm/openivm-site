@@ -82,7 +82,9 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
       const y = (v: number) => bottom - (bottom - top) * v / (intervals * step * scale.divisor);
       const inspected = run && (active?.batch === batch || (!active && chosenBatch === batch));
       const detailRun = selected >= 0 ? domain[selected] : domain.at(-1);
-      const height = batch === 3 ? 165 : 146;
+      const failures = domain.map((_, i) => series.filter(s => s.failures[i] !== undefined).length);
+      const failureLane = failures.some(Boolean) ? 30 : 0;
+      const height = (batch === 3 ? 165 : 146) + failureLane;
       const hasData = series.some(s => s.durations.some(v => v !== undefined));
       const markers = series.flatMap(({ engine, durations }) => {
         const last = durations.findLastIndex(v => v !== undefined);
@@ -97,7 +99,7 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
           {detailRun && <a class="batch-link" href={detail(detailRun.commit_sha, batch)}>View batch <span aria-hidden="true">→</span></a>}
         </div>
         <div class="batch-plot">
-          <svg class="batch-svg" width="100%" height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Batch ${batch} elapsed time by commit`}>
+          <svg class="batch-svg" width="100%" height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Batch ${batch} elapsed time and failures by commit`}>
             <defs><clipPath id={`batch-plot-${batch}`}><rect x={left} y={top} width={plotWidth} height={bottom - top} /></clipPath></defs>
             {ticks.map(i => <line key={i} x1={x(i)} x2={x(i)} y1={top} y2={bottom} class="gridline batch-guide" />)}
             {hasData && Array.from({ length: intervals + 1 }, (_, i) => <g key={i}>
@@ -128,15 +130,21 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
               </g>;
             })}
             {run && <line class="crosshair" x1={x(index)} x2={x(index)} y1={top} y2={bottom} />}
-            {batch === 3 && ticks.map(i => <text class="batch-sha" key={domain[i].commit_sha} x={x(i)} y={155} text-anchor="middle">{short(domain[i])}</text>)}
+            {failureLane > 0 && <text x={left - 8} y={bottom + 21} text-anchor="end">Failed</text>}
+            {failures.map((count, i) => count > 0 && <g key={domain[i].commit_sha} class="batch-failure-mark" transform={`translate(${x(i)},${bottom + 17})`}>
+              <path d="M-6,-6 L6,6 M6,-6 L-6,6" />
+              {count > 1 && <text x={10} y={4}>{count}</text>}
+            </g>)}
+            {batch === 3 && ticks.map(i => <text class="batch-sha" key={domain[i].commit_sha} x={x(i)} y={155 + failureLane} text-anchor="middle">{short(domain[i])}</text>)}
           </svg>
           {!hasData && <div class="batch-no-data muted">No Batch {batch} measurements in scope</div>}
-          <div class="batch-targets" style={{ left: `${left - 12}px`, right: `${right - 12}px` }} onMouseLeave={() => setHover(undefined)}>
+          <div class="batch-targets" style={{ left: `${left - 12}px`, right: `${right - 12}px`, height: `${bottom - top + failureLane}px` }} onMouseLeave={() => setHover(undefined)}>
             {domain.map((r, i) => {
               const start = i ? (x(i - 1) + x(i)) / 2 : left - 12;
               const end = i === domain.length - 1 ? width - right + 12 : (x(i) + x(i + 1)) / 2;
               return <button key={r.commit_sha} type="button" class="batch-target" style={{ left: `${start - left + 12}px`, width: `${end - start}px` }}
-                aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}`}
+                aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}${failures[i] ? ` · ${failures[i]} failed` : ''}`}
+                aria-describedby={inspected && i === index ? `batch-tooltip-${batch}` : undefined}
                 aria-pressed={selected === i && chosenBatch === batch}
                 onMouseEnter={() => setHover({ index: i, batch })} onFocus={() => setFocus({ index: i, batch })}
                 onBlur={() => setFocus(undefined)} onClick={() => select(r.commit_sha, batch)}
@@ -148,12 +156,13 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
                 }} />;
             })}
           </div>
-          {inspected && <div class={`batch-tooltip${x(index) > width / 2 ? ' flip' : ''}`} style={{ left: `${x(index)}px` }}>
+          {inspected && <div id={`batch-tooltip-${batch}`} role="tooltip" class={`batch-tooltip${x(index) > width / 2 ? ' flip' : ''}`} style={{ left: `${x(index)}px` }}>
             <strong><code>{short(run)}</code> · {date(run.committed_at)} UTC</strong><div>{run.subject}</div>
             <div class="batch-tip-context">{insertLabel([insert[index]])}</div>
-            {series.map(({ engine, durations }) => <div class="tip-value" key={engine}>
-              <span>{engineInfo(engine)[0]} <small>{versionMap?.get(engine)}</small></span>
-              <b>{durations[index] === undefined ? '—' : `${seconds(durations[index])} s`}</b>
+            {series.map(({ engine, durations, failures }) => <div key={engine}>
+              <div class="tip-value"><span>{engineInfo(engine)[0]} <small>{versionMap?.get(engine)}</small></span>
+                <b class={failures[index] ? 'red' : undefined}>{failures[index] ? 'Failed' : durations[index] === undefined ? '—' : `${seconds(durations[index])} s`}</b></div>
+              {failures[index] && <span class="batch-failure-message">{failures[index]}</span>}
             </div>)}
           </div>}
         </div>

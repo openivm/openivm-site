@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const fixtures = new Map(
-  ['_server.parquet', 'one-commit.parquet', 'incompatible.parquet'].map(name =>
+  ['_server.parquet', 'one-commit.parquet', 'incompatible.parquet', 'sf100-failures.parquet'].map(name =>
     [`/data/${name}`, fileURLToPath(new URL(`./.benchmark-fixtures/${name}`, import.meta.url))]),
 );
 
