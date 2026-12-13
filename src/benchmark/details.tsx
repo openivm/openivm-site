@@ -37,11 +37,11 @@ export function versions(run: Run) {
 function EngineRuntime({ run, engine }: { run: Run; engine: string }) {
   const runtime = recordedRuntime(run, engine);
   const records: [string, unknown][] = [
-    ['Legacy engine version', runtime.legacyVersion],
     ...Object.entries(runtime.versions ?? {}).map(([key, value]): [string, unknown] => [`Version: ${pretty(key)}`, value]),
     ...Object.entries(runtime.config ?? {}).map(([key, value]): [string, unknown] => [`Config: ${pretty(key)}`, value]),
     ...Object.entries(runtime.hashes ?? {}).map(([key, value]): [string, unknown] => [`Artifact: ${pretty(key)}`, value]),
-  ].filter(([, value]) => value !== undefined);
+  ];
+  if (runtime.legacyVersion) records.unshift(['Legacy engine version', runtime.legacyVersion]);
   return <Panel title="Recorded engine runtime" note={engineInfo(engine)[0]}>
     {!!runtime.errors.length && <p class="empty" role="alert">Invalid recorded metadata: {runtime.errors.join('; ')}</p>}
     <p>Versions, configuration and artifacts apply only to this engine. Missing records are unavailable.</p>
