@@ -222,6 +222,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
           : ' · Not recorded for this run'}</p>
         <CommitMatrix model title="Model duration by commit" baseline="Each row’s baseline is this model’s median successful duration for that phase across the displayed commits."
           commits={data.commits} selected={selected} select={selectCommit} machinesByRun={machinesByRun}
+          modelName={chosen.name} batch3={id => chosen.samples.get(id)?.batch3}
           duration={(id, phase) => secondsOf(chosen.samples.get(id)?.[phase])}
           state={(id, phase) => chosen.samples.get(id)?.[phase]?.status ?? 'Missing'} />
       </> : <p>No matching model to inspect.</p>}

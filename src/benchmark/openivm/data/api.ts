@@ -37,18 +37,20 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
     create: [`${family}-openivm`, 1], incremental: [`${family}-openivm`, 2], spark: [family, 2],
   };
   const keys = Object.keys(phases) as SeriesKey[];
+  const modelPhases = { ...phases, batch3: [`${family}-openivm`, 3] as [string, number] };
+  const modelKeys = Object.keys(modelPhases) as (SeriesKey | 'batch3')[];
   const ids = new Set(raw.map(run => run.commit_sha));
   const catalog = new Map<string, Row>();
   for (const row of rows) {
     if (ids.has(String(row.commit_sha)) && typeof row.model_id === 'string'
-      && keys.some(key => phases[key][0] === row.engine && phases[key][1] === row.batch)) catalog.set(row.model_id, row);
+      && modelKeys.some(key => modelPhases[key][0] === row.engine && modelPhases[key][1] === row.batch)) catalog.set(row.model_id, row);
   }
   const models: TrendModel[] = [...catalog].map(([id, descriptor]) => ({
     id, name: text(descriptor.model_name) ?? id, project,
     samples: new Map(raw.map(run => {
-      const sample: Partial<Record<SeriesKey, ModelSample>> = {};
-      for (const key of keys) {
-        const result = measurement(modelsIndex, run, ...phases[key], id);
+      const sample: Partial<Record<SeriesKey | 'batch3', ModelSample>> = {};
+      for (const key of modelKeys) {
+        const result = measurement(modelsIndex, run, ...modelPhases[key], id);
         const row = result.row;
         sample[key] = {
           seconds: result.value, status: result.state === 'ok' ? 'success' : result.state,

@@ -25,7 +25,7 @@ export interface ModelSample extends Pick<ModelRow, 'parity_status' | 'parity_ca
   bytes?: bigint | number | null;
 }
 
-type ModelSeries = Partial<Record<SeriesKey, ModelSample>>;
+type ModelSeries = Partial<Record<SeriesKey | 'batch3', ModelSample>>;
 export interface TrendModel {
   id: string;
   name: string;

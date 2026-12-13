@@ -26,6 +26,11 @@ requires further work. Missing results are not failures, and failed and unrun ba
 The **Benchmark** headline opens one page and one client island. Its first rail switches **Engines: All | OpenIVM**;
 the second rail shows that view's tabs. **Data** sits at the top right and supplies both views, including local files
 (never uploaded) and remote `?data=` overrides. Switching views preserves scale without reloading the page.
+**What this means**, next to the official Apache Parquet mark, opens a keyboard-accessible explanation
+of the standard TPC-DI experiment. Add `explain=1` to any benchmark hash query to link the modal directly,
+for example `/benchmark/#all/overview?explain=1`. Its native inline SVG in
+`src/benchmark/benchmark-explainer.tsx` uses the site's how-it-works diagram vocabulary. Source links pin the
+documented experiment, timer boundaries, validation flags and run metadata to the inspected ivm-bench revision.
 
 - **All Engines** (`/benchmark/#all/overview`) retains the production Overview, Engines and Commits pages.
   The three batch charts retain their original scaling and interactions. The full-width heatmap has one
@@ -35,6 +40,8 @@ the second rail shows that view's tabs. **Data** sits at the top right and suppl
   (at least three successful observations). Active signals, Heuristics and Signals are removed.
   Opaque, bold cell labels show rounded signed percentages without the `%` suffix; they hide when the
   aligned columns are too narrow, leaving the color, tooltip and accessible label intact.
+  Label saturation follows the cell magnitude scale: green is faster, red slower, and gray rounds to zero.
+  Cell fills retain their existing neutral band within ±6%; label chips remain fully opaque.
   `Ctrl+K` focuses engine/commit search. Legacy candidate/reference parameters are ignored.
 - **OpenIVM Engines** (`/benchmark/#openivm/overview`) adapts the actual
   [dbt Insights telemetry UI](https://ivmbench.z9.web.core.windows.net/) to Preact, preserving its Overview,
@@ -44,8 +51,14 @@ the second rail shows that view's tabs. **Data** sits at the top right and suppl
   OpenIVM comparison, with no arbitrary candidate/reference selectors. SF10, latest commit and Batch 2
   are the defaults. The source UI is pinned to `mdrakiburrahman/dbt-insights` revision
   `fd097e768564cd9c0f982f127c7728c1c2b21bb7`; adapted files are under `src/benchmark/openivm/`.
-  Both views use Inter and matching content gutters. Its scoped light/dark toggle cannot change the shared navigation.
+  Both views use Inter and matching content gutters. The benchmark stays dark/purple regardless of old saved theme preferences.
   The metadata dock fades between views, reserves bottom space, and retains its height and collapsed state.
+  The selected model's detail matrix has a fixed 96px right-hand panel comparing that model's OpenIVM
+  Batches 1, 2 and 3 at the selected commit on one linear zero-based scale. Values are recorded model
+  `execution_time_s`, not engine-batch wall times; compact seconds appear above the bars and matrix-matching
+  values below. Its explicit OpenIVM Batch 3 row stays distinct from the ordinary engine's Batch 2.
+  Missing, failed or ambiguous measurements have an empty bar slot and an em dash, with their state in
+  the tooltip. Changing the model or commit updates the panel. The top batch matrix retains three rows.
 
 OpenIVM Engines uses `sf=100` in its hash for SF100, `family=duckdb` for DuckDB, and
 `window=10|30|90|all` for the visible history. Runner, project, search and selected commit are also

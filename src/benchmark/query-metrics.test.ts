@@ -78,16 +78,48 @@ test('reference UI adapter keeps real engine batches, exact model identity and u
   const r = run('a');
   const models = [model(r, 'spark', 10), model(r, 'spark-openivm', 2, { rows_affected: 9000n, layer: 'gold', resource_type: 'model' }),
     model(r, 'spark-openivm', 8, { batch: 1 }), model(r, 'spark', 999, { batch: 3 }),
+    model(r, 'spark-openivm', 1.25, { batch: 3 }), model(r, 'duckdb-openivm', 55, { batch: 3 }),
     model(r, 'spark', 5, { model_id: 'model.other' })];
   const batch = (engine: string, batch: number, duration_s: number) => ({ commit_sha: r.commit_sha, committed_at: r.committed_at, engine, batch, duration_s, status: 'succeeded' });
-  const data = toSnapshot([r], [batch('spark', 2, 100), batch('spark-openivm', 2, 30), batch('spark', 3, 999)], models, 'spark', r.workload, 10);
+  const data = toSnapshot([r], [batch('spark', 2, 100), batch('spark-openivm', 2, 30), batch('spark', 3, 999),
+    batch('spark-openivm', 3, 12), batch('duckdb-openivm', 3, 4)], models, 'spark', r.workload, 10);
   const point = data.models.find(m => m.id === 'model.a')!.samples.get('a')!;
-  assert.deepEqual([point.create?.seconds, point.incremental?.seconds, point.spark?.seconds], [8, 2, 10]);
+  assert.deepEqual([point.create?.seconds, point.incremental?.seconds, point.batch3?.seconds, point.spark?.seconds], [8, 2, 1.25, 10]);
   assert.equal(data.phases.get(r.workload)?.get('a')?.incremental, 30);
   assert.equal(data.phases.get(r.workload)?.get('a')?.spark, 100);
+  assert.deepEqual(Object.keys(data.states.get('a')!), ['create', 'incremental', 'spark']);
   assert.equal(point.incremental?.kind, 'gold / model');
   for (const field of ['rows', 'bytes', 'materialization', 'compile', 'parity_status', 'mode'] as const) assert.equal(point.incremental?.[field], undefined);
   assert.equal(data.models.find(m => m.id === 'model.other')?.samples.get('a')?.incremental?.status, 'missing');
+});
+
+test('model detail Batch 3 uses exact model execution time and preserves unavailable states', () => {
+  const r = run('a'), other = run('b', 2);
+  const batch3 = (value: number | null, extra: Row = {}) => model(r, 'duckdb-openivm', value, { batch: 3, ...extra });
+  const batches: Row[] = [{ commit_sha: r.commit_sha, committed_at: r.committed_at, engine: 'duckdb-openivm',
+    batch: 3, duration_s: 999, status: 'succeeded' }];
+  const context = [model(r, 'duckdb-openivm', 10), batch3(777, { model_id: 'model.other' }),
+    model(other, 'duckdb-openivm', 888, { batch: 3 })];
+  const cases: [Row[], string, number | undefined][] = [
+    [[batch3(8, { engine: 'spark-openivm' }), batch3(2, { engine: 'duckdb' })], 'missing', undefined],
+    [[batch3(0)], 'success', 0],
+    [[batch3(12, { status: 'failed' })], 'failed', undefined],
+    [[batch3(null)], 'unavailable', undefined],
+    [[batch3(2), batch3(4)], 'ambiguous', undefined],
+    [[batch3(2, { committed_at: 999 })], 'ambiguous', undefined],
+  ];
+  for (const [rows, state, value] of cases) {
+    const data = toSnapshot([r, other], batches, [...context, ...rows], 'duckdb', r.workload, 10);
+    const sample = data.models.find(model => model.id === 'model.a')!.samples;
+    assert.deepEqual([sample.get('a')?.batch3?.status, sample.get('a')?.batch3?.seconds], [state, value]);
+    assert.equal(sample.get('b')?.batch3?.seconds, 888);
+    assert.equal(data.models.find(model => model.id === 'model.other')?.samples.get('a')?.batch3?.seconds, 777);
+  }
+  const rows = [batch3(2)];
+  assert.equal(toSnapshot([r], batches, rows, 'duckdb', r.workload, 100).models.length, 0);
+  assert.equal(toSnapshot([r], batches, rows, 'duckdb', 'other', 10).models.length, 0);
+  const ambiguous = toSnapshot([r, { ...r, runner: 'another-runner' }], batches, rows, 'duckdb', r.workload, 10, 'runner-a');
+  assert.equal(ambiguous.models[0].samples.get('a')?.batch3?.status, 'ambiguous');
 });
 
 test('reference UI adapter exposes ambiguous, failed, zero-reference and recorded execution states', () => {
