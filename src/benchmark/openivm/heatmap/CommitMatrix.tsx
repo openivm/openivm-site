@@ -1,4 +1,5 @@
 import { useLabels } from '../labels';
+import type { Family } from '../labels';
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { machineTrendSegments, medianRow, percentHeatCap, saturationNote, secondsOf, seriesKeys, trendPositions } from './metrics.js';
 import type { ModelSample, SeriesKey, TrendCommit } from './metrics.js';
@@ -27,25 +28,26 @@ function TrendSegment({ previous, current, next }: { previous?: number; current:
   </svg>;
 }
 
-type MatrixPhase = SeriesKey | 'batch3';
-const batchPhases = ['create', 'incremental', 'batch3'] as const;
-const batchBarHeight = 126;
-const compactSeconds = (seconds: number) => seconds > 0 && seconds < .01 ? '<.01'
-  : seconds.toLocaleString('en', { notation: 'compact', maximumFractionDigits: seconds < 1 ? 2 : seconds < 10 ? 1 : 0 }).replace(/^0\./, '.');
+function EngineBadge({ family, openivm }: { family: Family; openivm: boolean }) {
+  return <span className={`overview-engine ${openivm ? 'overview-engine-ivm' : 'overview-engine-spark'}`} aria-hidden="true">
+    <img src={`/icons/${family === 'spark' ? 'apachespark' : 'duckdb'}.svg`} alt="" width="13" height="13" />{openivm && <span>+</span>}
+  </span>;
+}
 
-export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, modelName, model = false, byMachine = false, embedded = false }: {
+type MatrixPhase = SeriesKey | 'batch3';
+const modelPhases = ['create', 'incremental', 'batch3', 'spark'] as const;
+
+export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, model = false, byMachine = false, embedded = false }: {
   state?: (id: string, phase: SeriesKey) => string;
   title: string; baseline: string; commits: TrendCommit[]; selected?: string;
   select: (id: string) => void; duration: (id: string, phase: SeriesKey) => number | undefined; notice?: string; runLinks?: ReadonlyMap<string, { href: string; runner: string; host: string; parity?: RunRow['parity_status'] }>; model?: boolean;
   machinesByRun: ReadonlyMap<string, MachineBadgeData>;
   batch3?: (id: string) => ModelSample | undefined;
-  modelName?: string;
   byMachine?: boolean; embedded?: boolean;
 }) {
   const { phaseLabels: labels, key: family, family: familyName } = useLabels();
   const phaseLabels = { ...labels, batch3: `${familyName} OpenIVM · Batch 3` };
-  const showBatches = model;
-  const phases: readonly MatrixPhase[] = showBatches ? [...batchPhases, 'spark'] : seriesKeys;
+  const phases: readonly MatrixPhase[] = model ? modelPhases : seriesKeys;
   const duration = (id: string, phase: MatrixPhase) => phase === 'batch3' ? secondsOf(batch3?.(id)) : phaseDuration(id, phase);
   const state = (id: string, phase: MatrixPhase) => phase === 'batch3' ? batch3?.(id)?.status ?? 'missing' : phaseState?.(id, phase);
   const [percent, setPercent] = useState(false);
@@ -74,24 +76,12 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
     row.cells.reduce((rowMax, cell) => Math.max(rowMax, Math.abs(cell.change ?? 0)), max), 0);
   const unit = percent ? '%' : ' s';
   const Heading = model ? 'h3' : 'h2';
-  const selectedIndex = commits.findIndex(commit => commit.id === selected);
-  const selectedCommit = commits[selectedIndex];
-  const selectedBatches = batchPhases.map((phase, i) => {
-    const seconds = rows.find(row => row.phase === phase)?.cells[selectedIndex]?.seconds;
-    const unavailable = selectedCommit ? state(selectedCommit.id, phase) ?? 'missing' : 'no selected commit';
-    return { phase, label: `B${i + 1}`, seconds,
-      details: `${phaseLabels[phase]}: ${seconds === undefined ? `Unavailable · ${unavailable}` : timing(seconds)}` };
-  });
-  const maximum = Math.max(0, ...selectedBatches.map(batch => batch.seconds ?? 0));
-  const batchScale = selectedBatches.some(batch => batch.seconds !== undefined)
-    ? `Shared linear scale from zero to ${timing(maximum)}.` : 'No successful batch durations are available.';
-  const batchDescription = selectedCommit
-    ? `${modelName ?? 'Selected model'}, ${familyName} OpenIVM, commit ${selectedCommit.sha}. ${selectedBatches.map(batch => batch.details).join('; ')}. Model execution time, not engine-batch wall time. ${batchScale}`
-    : 'Select a commit to compare this model’s OpenIVM Batch 1, Batch 2 and Batch 3 execution time.';
+  const maximumSeconds = rows.reduce((max, row) =>
+    row.cells.reduce((rowMax, cell) => Math.max(rowMax, cell.seconds ?? 0), max), 0);
   return <section className={model ? 'overview-model-history' : embedded ? 'overview-matrix overview-matrix-embedded' : 'panel overview-matrix'} aria-labelledby={`${id}-title`}>
     <div className="overview-matrix-tools">
       <div>{embedded ? <span id={`${id}-title`} className="overview-sr">{title}</span> : <Heading id={`${id}-title`}>{title}</Heading>}
-        <p id={`${id}-baseline`} className="overview-note">{baseline}</p></div>
+        <p id={`${id}-baseline`} className="overview-note">{baseline}{model && ' Bars: seconds, one scale across all rows and displayed commits.'}</p></div>
       <fieldset className="overview-mode">
         <legend className="overview-sr">{model ? 'Model heatmap value and color' : 'Heatmap value and color'}</legend>
         {[false, true].map(mode => <label key={String(mode)}>
@@ -100,7 +90,6 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
         </label>)}
       </fieldset>
     </div>
-    <div className={showBatches ? 'overview-matrix-with-batches' : undefined}>
     <div className="overview-matrix-scroll" role="region" aria-label={`${title}, horizontally scrollable`} tabIndex={0} ref={rail}>
       <table className="overview-matrix-grid" aria-labelledby={`${id}-title`} aria-describedby={`${id}-baseline ${id}-legend`}>
         <thead><tr><th scope="col" ref={pinnedColumn}>Batch <small>Commit time (UTC)</small></th>
@@ -121,9 +110,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
         </tr></thead>
         <tbody>{rows.map(({ phase, reference, cells, positions, segments }) => <tr key={phase}>
           <th scope="row"><span className="overview-phase-label">
-            <span className={`overview-engine ${phase === 'spark' ? 'overview-engine-spark' : 'overview-engine-ivm'}`} aria-hidden="true">
-              <img src={`/icons/${family === 'spark' ? 'apachespark' : 'duckdb'}.svg`} alt="" width="13" height="13" />{phase !== 'spark' && <span>+</span>}
-            </span>
+            <EngineBadge family={family} openivm={phase !== 'spark'} />
             <span>{phaseLabels[phase]}<small>Median: {reference === undefined ? 'Not measured' : timing(reference)}</small></span>
           </span></th>
           {cells.map((cell, index) => {
@@ -136,8 +123,13 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
             return <td key={commit.id} className={active ? 'is-selected' : undefined}>
               <TimingCellButton change={value} extent={extent} selected={active} details={label} failed={state?.(commit.id, phase) === 'failed'}
                 aria-pressed={selected === undefined ? undefined : active} onClick={() => select(commit.id)}>
-                {machine && <MachineBadge {...machine} decorative />}
-                {cell.seconds === undefined ? state?.(commit.id, phase) ?? 'Missing' : percent ? signed(cell.percent, '%') : timing(cell.seconds)}
+                <span className={model ? 'overview-model-timing-value' : undefined}>
+                  {machine && <MachineBadge {...machine} decorative />}
+                  {cell.seconds === undefined ? state?.(commit.id, phase) ?? 'Missing' : percent ? signed(cell.percent, '%') : timing(cell.seconds)}
+                </span>
+                {model && cell.seconds !== undefined && <span className="overview-model-duration-track" aria-hidden="true">
+                  <span className="overview-model-duration-bar" style={{ width: `${maximumSeconds ? cell.seconds / maximumSeconds * 100 : 0}%` }} />
+                </span>}
               </TimingCellButton>
               {segments ? (segments[index].length > 0 || (machine && y !== undefined)) &&
                 <svg className="overview-cell-trend" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
@@ -150,25 +142,6 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
           })}
         </tr>)}</tbody>
       </table>
-    </div>
-    {showBatches && <figure className="overview-selected-batches" role="img" aria-label={batchDescription}>
-      <figcaption><strong>OpenIVM</strong><code>{selectedCommit?.sha.slice(0, 7) ?? '—'}</code><small>Model · seconds</small></figcaption>
-      {selectedCommit ? <>
-        <div className="overview-batch-bars" aria-hidden="true">
-          {selectedBatches.map(batch => <div className="overview-batch-slot" key={batch.phase} title={batch.details}>
-            {batch.seconds !== undefined ? <span className="overview-batch-bar"
-              style={{ height: `${maximum ? batchBarHeight * batch.seconds / maximum : 0}px` }}>
-              <span className="overview-batch-value">{compactSeconds(batch.seconds)}</span>
-            </span> : <span className="overview-batch-empty">—</span>}
-          </div>)}
-        </div>
-        <div className="overview-batch-axis" aria-hidden="true">{selectedBatches.map(batch => <span key={batch.phase}>{batch.label}</span>)}</div>
-        <dl aria-hidden="true">{selectedBatches.map(batch => <div key={batch.phase} title={batch.details}>
-          <dt>{batch.label}</dt><dd>{timing(batch.seconds)}</dd>
-        </div>)}</dl>
-        <small aria-hidden="true">From 0 s</small>
-      </> : <p>Select a commit</p>}
-    </figure>}
     </div>
     <div id={`${id}-legend`} className="overview-matrix-legend overview-note">
       {byMachine ? <span>Lines: duration by runner, shared scale per phase</span>

@@ -29,8 +29,11 @@ the second rail shows that view's tabs. **Data** sits at the top right and suppl
 **What this means**, next to the official Apache Parquet mark, opens a keyboard-accessible explanation
 of the standard TPC-DI experiment. Add `explain=1` to any benchmark hash query to link the modal directly,
 for example `/benchmark/#all/overview?explain=1`. Its native inline SVG in
-`src/benchmark/benchmark-explainer.tsx` uses the site's how-it-works diagram vocabulary. Source links pin the
-documented experiment, timer boundaries, validation flags and run metadata to the inspected ivm-bench revision.
+`src/benchmark/benchmark-explainer.tsx` uses the site's how-it-works diagram vocabulary, with Spark/DuckDB
+baseline and OpenIVM paths plus Feldera, DBSP.NET, RisingWave and Materialize Emulator. The wider diagram
+scrolls horizontally on narrow screens rather than shrinking its labels. Source links pin the documented
+experiment, differing timer boundaries, validation flags and run metadata to the inspected ivm-bench revision;
+published engine coverage varies by scale.
 
 - **All Engines** (`/benchmark/#all/overview`) retains the production Overview, Engines and Commits pages.
   The three batch charts retain their original scaling and interactions. The full-width heatmap has one
@@ -53,12 +56,13 @@ documented experiment, timer boundaries, validation flags and run metadata to th
   `fd097e768564cd9c0f982f127c7728c1c2b21bb7`; adapted files are under `src/benchmark/openivm/`.
   Both views use Inter and matching content gutters. The benchmark stays dark/purple regardless of old saved theme preferences.
   The metadata dock fades between views, reserves bottom space, and retains its height and collapsed state.
-  The selected model's detail matrix has a fixed 96px right-hand panel comparing that model's OpenIVM
-  Batches 1, 2 and 3 at the selected commit on one linear zero-based scale. Values are recorded model
-  `execution_time_s`, not engine-batch wall times; compact seconds appear above the bars and matrix-matching
-  values below. Its explicit OpenIVM Batch 3 row stays distinct from the ordinary engine's Batch 2.
-  Missing, failed or ambiguous measurements have an empty bar slot and an em dash, with their state in
-  the tooltip. Changing the model or commit updates the panel. The top batch matrix retains three rows.
+  The selected model's full-width history matrix compares OpenIVM Batches 1, 2 and 3 with the matching
+  baseline Spark or DuckDB Batch 2. Every measured cell has a thin horizontal duration bar beneath its
+  number, using one zero-based raw-seconds scale across all four rows and displayed commits.
+  Bars retain that seconds scale in percent mode; cell heat colors still compare against the row median.
+  Values are recorded model `execution_time_s`, not engine-batch wall times. Zero has zero width;
+  missing, failed or ambiguous samples have no bar and retain their state in the cell and tooltip.
+  The top engine-batch matrix retains its original three rows without duration bars.
 
 OpenIVM Engines uses `sf=100` in its hash for SF100, `family=duckdb` for DuckDB, and
 `window=10|30|90|all` for the visible history. Runner, project, search and selected commit are also

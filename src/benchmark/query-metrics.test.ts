@@ -122,6 +122,28 @@ test('model detail Batch 3 uses exact model execution time and preserves unavail
   assert.equal(ambiguous.models[0].samples.get('a')?.batch3?.status, 'ambiguous');
 });
 
+test('model bar baseline is ordinary-engine Batch 2, independent of OpenIVM and batch wall time', () => {
+  const r = run('a');
+  const ordinary = (seconds: number, extra: Row = {}) => model(r, 'spark', seconds, extra);
+  const models = [model(r, 'spark-openivm', 2, { batch: 1 }), model(r, 'spark-openivm', 1),
+    model(r, 'spark-openivm', .5, { batch: 3 }), ordinary(99, { batch: 3 }),
+    model(r, 'duckdb', 77), ordinary(88, { model_id: 'model.other' })];
+  const batches: Row[] = [{ commit_sha: r.commit_sha, committed_at: r.committed_at,
+    engine: 'spark', batch: 2, duration_s: 999, status: 'succeeded' }];
+  const cases: [Row[], string, number | undefined][] = [
+    [[ordinary(6)], 'success', 6], [[ordinary(0)], 'success', 0], [[], 'missing', undefined],
+    [[ordinary(6, { status: 'failed' })], 'failed', undefined],
+    [[ordinary(6), ordinary(7)], 'ambiguous', undefined],
+  ];
+  for (const [baseline, status, seconds] of cases) {
+    const snapshot = toSnapshot([r], batches, [...models, ...baseline], 'spark', r.workload, 10);
+    const sample = snapshot.models.find(model => model.id === 'model.a')!.samples.get(r.commit_sha)!;
+    assert.deepEqual([sample.create?.seconds, sample.incremental?.seconds, sample.batch3?.seconds, sample.spark?.seconds],
+      [2, 1, .5, seconds]);
+    assert.equal(sample.spark?.status, status);
+  }
+});
+
 test('reference UI adapter exposes ambiguous, failed, zero-reference and recorded execution states', () => {
   const r = run('a');
   const rows = [model(r, 'duckdb', 0), model(r, 'duckdb-openivm', 2, { incremental: false }),
