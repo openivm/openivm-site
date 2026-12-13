@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { openDataset } from './data.ts';
 import type { Batch, Dataset, Meter, Run } from './data.ts';
-import { batchHistory, DAY, date, engineInfo, findings, findingsTimeline, seconds, signed, succeeded, summarize } from './metrics.ts';
-import type { Finding, Point, Trend } from './metrics.ts';
+import { DAY, date, engineInfo, findings, findingsTimeline, signed, succeeded } from './metrics.ts';
+import type { Finding, Point } from './metrics.ts';
 import { Commits, Engines } from './details.tsx';
-import { BatchOverview } from './batch-overview.tsx';
-import { EngineIcon, EngineMarker } from './engine-icon.tsx';
+import { QueryWorkbench } from './query-workbench.tsx';
+import { EngineMarker } from './engine-icon.tsx';
 import { Heuristics, SignalEvidence } from './evidence.tsx';
 import { DataSource } from './source.tsx';
 import './style.css';
@@ -13,6 +13,7 @@ import './style.css';
 const icons = {
   logo: 'M12 2 22 7 12 12 2 7 12 2ZM2 12l10 5 10-5M2 17l10 5 10-5',
   Overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'Query explorer': 'M3 4h18v16H3zM3 9h18M9 4v16M15 4v16',
   Engines: 'M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4',
   Commits: 'M2 12h6m8 0h6M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   Heuristics: 'M4 20v-6m5 6V7m6 13V4m5 16v-9',
@@ -28,8 +29,9 @@ const icons = {
 function Icon({ name, size = 17 }: { name: keyof typeof icons; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icons[name]} /></svg>;
 }
-const pageNames = ['Overview', 'Engines', 'Commits', 'Heuristics', 'Signals', 'Data'] as const;
+const pageNames = ['Overview', 'Query explorer', 'Engines', 'Commits', 'Heuristics', 'Signals', 'Data'] as const;
 type Page = typeof pageNames[number];
+const pageId = (page: Page) => page === 'Query explorer' ? 'queries' : page.toLowerCase();
 const parquetRoot = 'https://ivmbench.blob.core.windows.net/parquet';
 const sources = {
   10: import.meta.env.VITE_PARQUET_URL ?? `${parquetRoot}/_server.parquet`,
@@ -39,13 +41,13 @@ const sf100Engines = new Set(['spark', 'spark-openivm', 'duckdb', 'duckdb-openiv
 const locationSource = () => new URLSearchParams(location.search).get('data') ?? undefined;
 function route() {
   const [name, query] = location.hash.slice(1).split('?');
-  return { page: pageNames.find(p => p.toLowerCase() === name) ?? 'Overview', filters: new URLSearchParams(query) };
+  return { page: pageNames.find(p => pageId(p) === name.replace(/^\//, '')) ?? 'Overview', filters: new URLSearchParams(query) };
 }
 function href(page: Page, params: URLSearchParams, change: Record<string, string> = {}) {
   const next = new URLSearchParams(params);
   if (page === 'Signals' && route().page !== 'Signals' && !Object.hasOwn(change, 'engine')) next.delete('engine');
   for (const [k, v] of Object.entries(change)) if (v) next.set(k, v); else next.delete(k);
-  return `#${page.toLowerCase()}${next.size ? `?${next}` : ''}`;
+  return `#${pageId(page)}${next.size ? `?${next}` : ''}`;
 }
 function setFilter(page: Page, params: URLSearchParams, change: Record<string, string>, replace = false) {
   const next = href(page, params, change);
@@ -98,36 +100,6 @@ const stamp = (time: number) => `${date(time)}, ${new Date(time).toISOString().s
 const heading = (name: string, subtitle: string, icon: keyof typeof icons = 'pulse') =>
   <div class="panel-title"><span class="panel-icon"><Icon name={icon} /></span><h2>{name}</h2><span class="muted">{subtitle}</span></div>;
 
-function Heatmap({ series, from, until, below, selected, select }: { series: Trend[]; from: number; until: number; below: boolean; selected?: string; select: (sha: string) => void }) {
-  const scroll = useRef<HTMLDivElement>(null);
-  const allDays = Array.from({ length: Math.floor((until - from) / DAY) + 1 }, (_, i) => from + i * DAY);
-  const shown = below ? series.filter(s => s.points.some(p => (p.delta ?? 0) >= 10)) : series;
-  const hasRows = shown.length > 0;
-  useEffect(() => {
-    const node = scroll.current;
-    if (node) node.scrollLeft = node.scrollWidth;
-  }, [from, until, hasRows]);
-  if (!shown.length) return <p class="empty">No engines are 10% or more slower than expected in this window.</p>;
-  return <div ref={scroll} class="heat-scroll" role="region" aria-label="Refresh heatmap, scroll to see earlier dates" tabIndex={0}><table class="heat"><thead><tr><th scope="col">Engine</th>
-    {allDays.map((t, i) => <th scope="col" key={t}><span>{i === 0 || i === allDays.length - 1 || (i % 7 === 0 && i < allDays.length - 3) ? date(t) : ''}</span></th>)}
-  </tr></thead><tbody>{shown.map(({ engine, points }) => {
-    const [label] = engineInfo(engine);
-    const days = new Map(points.map(p => [dateKey(p.run.committed_at), p]));
-    return <tr key={engine}><th scope="row"><EngineIcon id={engine} />{label}</th>
-      {allDays.map(t => {
-        const p = days.get(dateKey(t));
-        const delta = p?.delta;
-        const visible = delta !== undefined && (!below || delta >= 10);
-        const tone = !visible ? 'missing' : delta >= 6 ? 'slow' : delta <= -6 ? 'fast' : 'steady';
-        const detail = p ? `${date(t)} · ${p.run.commit_sha.slice(0, 7)} · ${p.run.subject} · ${seconds(p.value)} s${delta !== undefined ? ` (${signed(delta)} vs expected)` : ''}` : `${date(t)} · No published commit`;
-        return <td key={t}>{p && (!below || visible)
-          ? <button class={`heat-cell ${tone}${selected === p.run.commit_sha ? ' selected' : ''}`} title={detail} aria-label={`${label} · ${detail}`} onClick={() => select(p.run.commit_sha)} style={{ '--strength': `${visible ? Math.min(35, 7 + Math.abs(delta) * .55) : 0}%` }}>{visible ? signed(delta) : '·'}</button>
-          : <span class="heat-cell missing" title={detail} />}</td>;
-      })}
-    </tr>;
-  })}</tbody></table></div>;
-}
-
 function SignalList({ items, select, expanded }: { items: Finding[]; select: (sha: string) => void; expanded?: boolean }) {
   if (!items.length) return <p class="empty">No active signals in this scope.</p>;
   return <div class="signal-list">{(expanded ? items : items.slice(0, 4)).map(item => <article key={`${item.engine}:${item.title}`} class="finding">
@@ -141,6 +113,7 @@ function SignalList({ items, select, expanded }: { items: Finding[]; select: (sh
 
 export default function App() {
   const [{ page, filters: routeFilters }, setRoute] = useState(route);
+  const primary = page === 'Overview' || page === 'Query explorer';
   const [storedDataset, setDataset] = useState<Dataset>();
   const [storedRuns, setRuns] = useState<Run[]>([]);
   const [storedBatches, setBatches] = useState<Batch[]>([]);
@@ -170,7 +143,6 @@ export default function App() {
   const range = filters.get('range') === '14' ? 14 : filters.get('range') === '60' ? 60 : 30;
   const selected = filters.get('commit') ?? undefined;
   const engine = filters.get('engine') ?? '';
-  const below = filters.get('heat') === 'slow';
   const navigation = usePageHistory(() => {
     setRoute(route());
     if (searchVersion.current !== location.search) {
@@ -182,6 +154,7 @@ export default function App() {
     const url = new URL(location.href);
     if (typeof next === 'string') url.searchParams.set('data', next);
     else url.searchParams.delete('data');
+    url.hash = href(page, filters, { commit: '', workload: '', runner: '' });
     if (url.href !== location.href) { history.pushState(null, '', url); navigation.sync(); }
     searchVersion.current = location.search;
     if (next === source) retry(n => n + 1);
@@ -190,6 +163,7 @@ export default function App() {
   const latest = runs.at(-1);
   const end = latest ? Date.parse(`${dateKey(latest.committed_at)}T00:00:00Z`) + DAY - 1 : 0;
   const from = end - range * DAY + 1;
+  const batchSince = Math.min(from, runs.find(r => r.commit_sha === selected)?.committed_at ?? from) - 24 * DAY;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); search.current?.focus(); } };
     window.addEventListener('keydown', onKey);
@@ -228,39 +202,35 @@ export default function App() {
     let active = true;
     setLoaded(false);
     setError('');
-    const selectedTime = page === 'Signals' && selected ? runs.find(r => r.commit_sha === selected)?.committed_at : undefined;
-    dataset.read('engine_batch', { since: Math.min(from, selectedTime ?? from) - 24 * DAY }, [
+    dataset.read('engine_batch', { since: batchSince }, [
       'status', 'duration_s', 'error_message', 'compute_cpu_time_s', 'peak_memory_mb', 'helper_over_visible', 'models_incremental',
     ]).then(rows => {
       if (active) { setBatches(rows as Batch[]); setLoaded(true); }
     }).catch(err => { if (active) setError(err.message); });
     return () => { active = false; };
-  }, [dataset, from, page === 'Signals' ? selected : undefined, runs]);
+  }, [dataset, batchSince]);
   const matches = (id: string, run?: Run) => (!engine || engine === id)
     && (!q || `${id} ${engineInfo(id)[0]} ${run ? `${run.commit_sha} ${run.subject} ${run.branch}` : ''}`.toLowerCase().includes(q.trim().toLowerCase()));
-  const totalSeries = useMemo(() => summarize(runs, batches), [runs, batches]);
-  const series = totalSeries.map(s => ({ ...s, points: s.points.filter(p => p.run.committed_at >= from && matches(s.engine, p.run)) })).filter(s => s.points.length);
   const signalCommit = page === 'Signals' && selected ? runs.find(r => r.commit_sha === selected) ?? latest : latest;
   const allSignals = useMemo(() => signalCommit ? findings(runs, batches, signalCommit.commit_sha) : [], [runs, batches, signalCommit]);
   const signals = allSignals.filter(s => matches(s.engine, s.point.run));
   const inWindow = useMemo(() => runs.filter(r=>r.committed_at>=from),[runs,from]);
   const observed = useMemo(() => batches.filter(row => succeeded(row) || row.status === 'failed'), [batches]);
   const engines = useMemo(() => [...new Set(observed.map(row => row.engine))], [observed]);
-  const overviewHistory = page === 'Overview' ? batchHistory(inWindow, batches, matches, q.trim().toLowerCase()) : undefined;
-  const selectedBatch = Number(filters.get('batch')) || 1;
   const timeline = useMemo(() => page==='Signals' ? findingsTimeline(runs,batches,new Set(inWindow.map(r=>r.commit_sha))) : new Map<string,Finding[]>(),[page,runs,batches,inWindow]);
   const scopedRuns = new Map(inWindow.map(run => [run.commit_sha, run]));
   const scopedBatches = observed.filter(row => scopedRuns.has(row.commit_sha) && matches(row.engine, scopedRuns.get(row.commit_sha)));
-  const count = overviewHistory?.domain.length ?? new Set(scopedBatches.map(row => row.commit_sha)).size;
-  const engineCount = overviewHistory?.engines.length ?? new Set(scopedBatches.map(row => row.engine)).size;
+  const count = new Set(scopedBatches.map(row => row.commit_sha)).size;
+  const engineCount = new Set(scopedBatches.map(row => row.engine)).size;
   const commit = runs.find(r => r.commit_sha === selected);
-  const nav = (name: string, change?: Record<string, string>) => href(pageNames.find(p => p.toLowerCase() === name) ?? 'Overview', filters, change);
+  const nav = (name: string, change?: Record<string, string>) => href(pageNames.find(p => pageId(p) === name) ?? 'Overview', filters, change);
   const select = (sha: string) => setFilter(page, filters, { commit: sha });
   const remove = (key: string) => setFilter(page, filters, { [key]: '' });
   return <div class="benchmark-app">
    <div class="shell">
     <aside ref={tabs} class="rail" aria-label="Application navigation">
-      <nav>{pageNames.map(name => <a href={href(name, filters)} key={name} class={page === name ? 'active' : ''} aria-current={page === name ? 'page' : undefined}><Icon name={name} size={19} /><span>{name}</span></a>)}</nav>
+      <nav>{pageNames.slice(0, 2).map(name => <a href={href(name, filters)} key={name} class={page === name ? 'active' : ''} aria-current={page === name ? 'page' : undefined}><Icon name={name} size={19} /><span>{name}</span></a>)}</nav>
+      <details class="diagnostic-nav"><summary>Data & diagnostics{!primary ? ` · ${page}` : ''}</summary><nav>{pageNames.slice(2).map(name => <a href={href(name, filters)} key={name} class={page === name ? 'active' : ''} aria-current={page === name ? 'page' : undefined}><Icon name={name} size={16} />{name}</a>)}</nav></details>
     </aside>
     <div class="dashboard-main">
       <header class="topbar">
@@ -269,17 +239,17 @@ export default function App() {
             <button type="button" class="control" disabled={!navigation.back} title="Back" aria-label="Back" onClick={() => history.back()}><Icon name="back" /></button>
             <button type="button" class="control" disabled={!navigation.forward} title="Forward" aria-label="Forward" onClick={() => history.forward()}><Icon name="forward" /></button>
           </nav>
-          <div><div class="eyebrow">IVM BENCH <span> / </span> {page.toUpperCase()}</div><h1>{page === 'Overview' ? 'Performance overview' : page === 'Signals' ? 'Performance signals' : page}</h1></div>
+          <div><div class="eyebrow">OPENIVM <span> / </span> BENCHMARK</div><h1>{page === 'Overview' ? 'Small changes. Measured.' : page === 'Signals' ? 'Performance signals' : page}</h1></div>
         </div>
         <div class="controls">
           <div class="segments" role="group" aria-label="Benchmark scale">
             {([10, 100] as const).map(n => <button key={n} type="button" disabled={customSource !== undefined} aria-pressed={customSource === undefined && scale === n}
-              onClick={() => scale !== n && setFilter(page, filters, { scale: n === 10 ? '' : String(n), engine: n === 100 && !sf100Engines.has(engine) ? '' : engine, commit: '', compare: '' })}>SF{n}</button>)}
+              onClick={() => scale !== n && setFilter(page, filters, { scale: n === 10 ? '' : String(n), engine: n === 100 && !sf100Engines.has(engine) ? '' : engine, commit: '', compare: '', workload: '', runner: '' })}>SF{n}</button>)}
           </div>
           {customSource !== undefined && <a class="reset" href={nav('data')}>Custom source</a>}
           {page !== 'Data' && <>
-          <label class="search"><Icon name="search" size={15} /><input ref={search} aria-label="Search engines and commits" placeholder="Search engine or commit" value={q}
-            onInput={e => setFilter(page, filters, { q: e.currentTarget.value }, true)} /><kbd>Ctrl K</kbd></label>
+          {!primary && <label class="search"><Icon name="search" size={15} /><input ref={search} aria-label="Search engines and commits" placeholder="Search engine or commit" value={q}
+            onInput={e => setFilter(page, filters, { q: e.currentTarget.value }, true)} /><kbd>Ctrl K</kbd></label>}
           <div class="segments" aria-label="Date window">{[14, 30, 60].map(n => <button key={n} aria-pressed={range === n} onClick={() => setFilter(page, filters, { range: n === 30 ? '' : `${n}` })}>{n} d</button>)}</div>
           <a class="reset" href={href(page, new URLSearchParams(), { scale: scale === 100 ? '100' : '' })}>Reset filters</a></>}
           <span class="asof">{latest ? <><i /> as of {stamp(latest.committed_at)}</> : 'Awaiting snapshot'}</span>
@@ -298,32 +268,10 @@ export default function App() {
           : !loaded ? <section class="panel state" role="status"><h2>Loading benchmark history</h2><p>Reading Parquet metadata and recent engine batches.</p></section>
           : !latest || !batches.length ? <section class="panel state"><h2>No published runs</h2><p>The Parquet file has no engine results to display.</p></section>
           : <>
-            <div class="scope"><span><strong>{dataset?.report.workload.split('/')[0].toUpperCase() ?? 'IVM'}</strong> <b>·</b> SF {String(latest.scale_factor ?? '—')} <b>·</b> {String(latest.mode ?? '—').toUpperCase()}</span>
-              {(page === 'Overview' || page === 'Engines' || page === 'Commits') && <><span>{count} {count === 1 ? 'commit' : 'commits'} <b>·</b> {engineCount} {engineCount === 1 ? 'engine' : 'engines'}</span><span class="scope-date">{date(from)} – {date(end)} <b>·</b> UTC</span></>}
-              {engine && <button class="filter-chip" onClick={() => remove('engine')}>{engineInfo(engine)[0]} ×</button>}</div>
-            {page === 'Overview' && <>
-              <section class={`banner${signals.length ? '' : ' quiet'}`}>
-                <Icon name="Signals" size={21} /><div class="banner-text"><strong>{signals.length} active {signals.length === 1 ? 'signal' : 'signals'}</strong>
-                  <span class="banner-label">vs trailing median · latest published commit</span>
-                  <div class="banner-chips">{signals.slice(0, 3).map(s => <span key={`${s.engine}:${s.title}`}><i />{engineInfo(s.engine)[0]} · {s.title.toLowerCase()}</span>)}</div>
-                </div><a href={href('Signals', filters)}>View active signals <span aria-hidden="true">→</span></a>
-              </section>
-              {commit && <div class="selection"><Icon name="Commits" /><code>{commit.commit_sha.slice(0, 7)}</code><strong>{commit.subject}</strong><span>{stamp(commit.committed_at)}</span><button onClick={() => setFilter(page, filters, { commit: '', batch: '' })} aria-label="Clear selected commit">×</button></div>}
-              {overviewHistory?.domain.length ? <BatchOverview key={`${engine}:${from}:${q}`} history={overviewHistory} chosen={selected ?? null} chosenBatch={selectedBatch}
-                select={(sha, batch) => setFilter(page, filters, { commit: sha, batch: String(batch) })}
-                detail={(sha, batch) => href('Commits', filters, { commit: sha, batch: String(batch), q: '' })} />
-                : <section class="panel state"><h2>No matching commits</h2><p>Clear the search or filters to see more commits.</p></section>}
-              <div class="lower">
-                <section class="panel heat-panel">
-                  <div class="panel-head">{heading('Batches 2 + 3 by UTC day', 'Combined refresh · % vs expected')}<div class="segments small">
-                    <button aria-pressed={!below} onClick={() => remove('heat')}>All</button><button aria-pressed={below} onClick={() => setFilter(page, filters, { heat: 'slow' })}>Below expected</button>
-                  </div></div>
-                  <Heatmap series={series} from={from} until={end} below={below} selected={selected} select={select} />
-                  <div class="heat-key"><span class="fast">Faster</span><span class="steady">Near baseline</span><span class="slow">Slower</span><span>Blank: no comparable run</span></div>
-                </section>
-                <section class="panel">{<div class="panel-head">{heading('Active signals', 'Ranked by severity', 'Signals')}</div>}<SignalList items={signals} select={select} /></section>
-              </div>
-            </>}
+            {!primary && <div class="scope"><span><strong>{dataset?.report.workload.split('/')[0].toUpperCase() ?? 'IVM'}</strong> <b>·</b> SF {String(latest.scale_factor ?? '—')} <b>·</b> {String(latest.mode ?? '—').toUpperCase()}</span>
+              {(page === 'Engines' || page === 'Commits') && <><span>{count} {count === 1 ? 'commit' : 'commits'} <b>·</b> {engineCount} {engineCount === 1 ? 'engine' : 'engines'}</span><span class="scope-date">{date(from)} – {date(end)} <b>·</b> UTC</span></>}
+              {engine && <button class="filter-chip" onClick={() => remove('engine')}>{engineInfo(engine)[0]} ×</button>}</div>}
+            {dataset && primary && <QueryWorkbench dataset={dataset} runs={runs} batches={batches} from={from} filters={filters} explorer={page === 'Query explorer'} change={(values, replace) => setFilter(page, filters, values, replace)} nav={nav} />}
             {dataset && (page === 'Engines' || page === 'Commits') && (() => {
               const Component = page === 'Engines' ? Engines : Commits;
               return <Component dataset={dataset} runs={runs} run={commit ?? latest} from={from} engines={engines} filters={filters} nav={nav} query={q} />;
@@ -336,7 +284,7 @@ export default function App() {
             </div>}
           </>}
       </div>
-      <div class="dashboard-footer"><span><Icon name="Data" size={13} /> Timings include only successful batches.</span>{meter.size > 0 && <span class="meter" aria-label="Parquet range request meter">{meter.requests} range requests, {(meter.bytes / 1024).toFixed(1)} KB fetched, {(meter.bytes / meter.size * 100).toFixed(1)}% of file</span>}</div>
+      <div class="dashboard-footer"><span><Icon name="Data" size={13} /> Published observations · unsuccessful timings excluded from comparisons.</span>{meter.size > 0 && <span class="meter" aria-label="Parquet range request meter">{meter.requests} range requests, {(meter.bytes / 1024).toFixed(1)} KB fetched, {(meter.bytes / meter.size * 100).toFixed(1)}% of file</span>}</div>
     </div>
    </div>
   </div>;

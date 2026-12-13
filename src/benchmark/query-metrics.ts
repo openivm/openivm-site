@@ -1,0 +1,114 @@
+import type { Row, Run } from './data.ts';
+import { median } from './metrics.ts';
+
+export type MeasurementState = 'ok' | 'missing' | 'failed' | 'skipped' | 'not_run' | 'ambiguous' | 'unavailable';
+export interface Measurement {
+  state: MeasurementState;
+  value?: number;
+  row?: Row;
+  note: string;
+}
+export type TimingIndex = ReturnType<typeof timingIndex>;
+export type HeatMetric = 'absolute' | 'reference' | 'previous' | 'median';
+interface Historical {
+  current: Measurement;
+  baseline?: Measurement;
+  label: string;
+  delta?: number;
+  percent?: number;
+}
+const key = (sha: string, engine: string, batch: number, model = '') => JSON.stringify([sha, engine, batch, model]);
+export const sameWorkload = (a: Run, b: Run) => a.workload === b.workload && a.scale_factor === b.scale_factor;
+
+export function timingIndex(rows: Row[], runs: Run[], kind: 'model' | 'batch') {
+  const identities = new Map<string, Row[]>();
+  const commits = new Map<string, Run[]>();
+  for (const run of runs) commits.set(run.commit_sha, [...(commits.get(run.commit_sha) ?? []), run]);
+  for (const row of rows) {
+    if (typeof row.engine !== 'string' || typeof row.batch !== 'number'
+      || (kind === 'model' && (typeof row.model_id !== 'string' || !row.model_id))) continue;
+    const id = key(String(row.commit_sha), row.engine, row.batch, kind === 'model' ? String(row.model_id) : '');
+    identities.set(id, [...(identities.get(id) ?? []), row]);
+  }
+  return { identities, commits, kind };
+}
+
+export function measurement(index: TimingIndex, run: Run, engine: string, batch: number, model = ''): Measurement {
+  if (!engine) return { state: 'missing', note: 'No reference engine selected' };
+  const identities = index.commits.get(run.commit_sha) ?? [];
+  if (identities.length !== 1) return { state: 'ambiguous', note: 'Multiple or unknown run identities; attempts cannot be paired' };
+  if (!sameWorkload(identities[0], run)) return { state: 'missing', note: 'Different workload or scale' };
+  const rows = index.identities.get(key(run.commit_sha, engine, batch, model)) ?? [];
+  if (rows.length > 1) return { state: 'ambiguous', note: `${rows.length} measurements share this identity; no timing selected` };
+  const row = rows[0];
+  if (!row) return { state: 'missing', note: 'No published measurement' };
+  if (row.committed_at !== run.committed_at) return { state: 'ambiguous', note: 'Measurement and run timestamps disagree' };
+  const status = String(row.status ?? 'unknown');
+  const success = index.kind === 'model' ? status === 'success' : status === 'succeeded' || status === 'success';
+  if (!success) {
+    const state = status === 'failed' || status === 'error' ? 'failed' : status === 'skipped' ? 'skipped' : status === 'not_run' ? 'not_run' : 'unavailable';
+    return { state, row, note: `${status}${row.error_message ? `: ${row.error_message}` : ''}` };
+  }
+  const value = index.kind === 'model' ? row.execution_time_s : row.duration_s;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? { state: 'ok', row, value, note: status }
+    : { state: 'unavailable', row, note: 'Successful record has no valid duration' };
+}
+
+export function difference(candidate: Measurement, reference: Measurement) {
+  if (candidate.value === undefined || reference.value === undefined) return {};
+  const delta = candidate.value - reference.value;
+  return { delta, percent: reference.value > 0 ? 100 * delta / reference.value : undefined };
+}
+
+export function pairModels(index: TimingIndex, rows: Row[], runs: Run[], run: Run, reference: string, candidate: string, batch: number) {
+  const commits = new Set(runs.filter(r => sameWorkload(r, run)).map(r => r.commit_sha));
+  const catalog = new Map<string, Row>();
+  for (const row of rows) {
+    if (commits.has(String(row.commit_sha)) && row.batch === batch && (row.engine === reference || row.engine === candidate)
+      && typeof row.model_id === 'string' && row.model_id) catalog.set(row.model_id, row);
+  }
+  return [...catalog].map(([id, descriptor]) => {
+    const a = measurement(index, run, reference, batch, id);
+    const b = measurement(index, run, candidate, batch, id);
+    const row = b.row ?? a.row ?? descriptor;
+    return {
+      id, name: String(row.model_name ?? id), layer: String(row.layer ?? ''), type: String(row.resource_type ?? ''),
+      reference: a, candidate: b, ...difference(b, a),
+    };
+  });
+}
+export type ModelPair = ReturnType<typeof pairModels>[number];
+
+export function historical(index: TimingIndex, runs: Run[], run: Run, engine: string, reference: string, batch: number, model: string, metric: HeatMetric): Historical {
+  const current = measurement(index, run, engine, batch, model);
+  if (metric === 'absolute') return { current, label: 'Absolute duration' };
+  let baseline: Measurement | undefined;
+  let label: string;
+  if (metric === 'reference') {
+    baseline = measurement(index, run, reference, batch, model);
+    label = `Same-commit reference: ${reference || 'not selected'}`;
+  } else {
+    const position = runs.findIndex(r => r === run);
+    const prior = (position < 0 ? [] : runs.slice(0, position)).filter(r => sameWorkload(r, run));
+    if (metric === 'previous') {
+      const observed = prior.map(r => ({ run: r, value: measurement(index, r, engine, batch, model) }))
+        .filter(p => p.value.state !== 'missing').at(-1);
+      baseline = observed?.value;
+      label = observed ? `Previous observed commit ${observed.run.commit_sha.slice(0, 7)}` : 'No previous observed comparable commit';
+    } else {
+      const values = prior.slice(-10).map(r => measurement(index, r, engine, batch, model).value).filter((v): v is number => v !== undefined);
+      const value = median(values);
+      baseline = value === undefined ? undefined : { state: 'ok', value, note: `${values.length} successful measurements` };
+      label = `Trailing median: ${values.length} successful measurements in prior 10 comparable commits`;
+    }
+  }
+  return { current, baseline, label, ...(baseline ? difference(current, baseline) : {}) };
+}
+
+export const stateLabel = (value: Measurement) => ({
+  ok: 'Measured', missing: 'Missing', failed: 'Failed', skipped: 'Skipped', not_run: 'Not run',
+  ambiguous: 'Ambiguous', unavailable: 'Unavailable',
+})[value.state];
+export const durationText = (value: Measurement) => value.value === undefined ? stateLabel(value) : `${value.value.toFixed(2)} s`;
+export const deltaText = (value: number | undefined, unit = 's') => value === undefined ? 'Unavailable' : `${value > 0 ? '+' : ''}${value.toFixed(2)} ${unit}`;

@@ -17,12 +17,35 @@ npm run preview   # serve dist/ locally
 
 The benchmark at `/benchmark/` reads the public Parquet snapshot directly in the browser. The storage account
 must allow the site's origin and expose its range response headers through CORS. For local live data, use
-`npm run dev -- --host 127.0.0.1 --port 4175`, an allowed origin. The dashboard defaults to SF10;
+`npm run dev -- --host 127.0.0.1 --port 4175 --strictPort`, an allowed origin. The dashboard defaults to SF10;
 `/benchmark/#overview?scale=100` links directly to SF100. `VITE_PARQUET_URL` changes the SF10 source;
 the `?data=` query parameter overrides the selected scale for an individual view. SF100 covers Spark and
 DuckDB with and without OpenIVM, plus Feldera. The SF100 banner explains that expanding coverage
-requires further work. Red crosses mark published failures for engines in scope; hover or focus the commit
-to read the error. Missing results are not failures, and failed and unrun batches do not affect timings.
+requires further work. Missing results are not failures, and failed and unrun batches do not affect timings.
+
+**Overview** defaults to the latest published commit, Batch 2, and Spark versus Spark OpenIVM. Use the
+DuckDB preset or select any observed candidate and an explicit reference. The batch-by-commit matrix,
+wall-time matchup, query dot distribution and query table share one scope. Negative differences mean the
+candidate took less time. Batch wall time is not summed model time.
+
+**Query explorer** (`#queries`) adds query-by-commit heatmaps for absolute duration, same-commit reference,
+previous observed comparable commit, or the median of successful observations in the prior ten comparable
+commits within the visible window. Failed previous baselines are not replaced by older successes. Filters
+for runner, workload, layer, resource type, search and sort, plus selected commit/batch/model and engines,
+live in the hash and survive navigation. `Ctrl+K` focuses query search; dots and cells are keyboard buttons.
+For example, `#queries?candidate=duckdb-openivm&reference=duckdb&batch=2&model=model.tpcdi.fact_trade`.
+Changing candidate manually clears the reference so arbitrary engines never get an inferred baseline.
+
+Pairs use exact `model_id`, not display names, within one source/workload/scale/commit/batch. Duplicate
+identities are ambiguous; missing, failed, skipped, not-run and zero-reference states remain distinct.
+Recorded model execution flags are shown without inferring incremental execution from engine names.
+All-runner history is labeled and is not a hardware-controlled comparison.
+
+Expand **Reproducibility & run evidence** for recorded runner, workflow attempt, timestamps, batch insert
+percentage, source and pinned ETag, plus contextual resource usage. Unpublished hardware, software versions,
+SQL, compile timing, input footprint and parity evidence stay explicitly unavailable. Rows affected are not
+input rows, and observed container memory is not host RAM. **Data & diagnostics** retains the source chooser
+and existing `#engines`, `#commits`, `#heuristics`, `#signals` and `#data` links.
 
 Run `npm run fixture` to generate ignored synthetic datasets in `.benchmark-fixtures/`, then visit
 `/benchmark/?data=/data/_server.parquet` to preview a richer history. The development server also serves
