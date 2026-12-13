@@ -113,6 +113,8 @@ td[data-duration-highlight] .overview-model-duration-bar { background: color-mix
 }
 .overview-wall-versus legend { padding-inline: 5px; color: var(--muted); font-size: .75rem; font-weight: 650; text-transform: uppercase; }
 .overview-wall-matchup { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; }
+.overview-paired-wall .overview-wall-matchup { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block: 16px; }
+.timing-role { display: block; color: var(--ink); font-weight: 750; margin-block-end: 3px; }
 .overview-wall-vs { align-self: center; color: var(--muted); font-size: .75rem; font-weight: 650; }
 .overview-track { position: relative; display: block; height: 18px; background: var(--track); border-radius: 3px; margin-block: 1.25rem 4px; }
 .overview-wall-phases > .overview-wall-contender .overview-track { height: 10px; margin-block: 4px; }
@@ -189,6 +191,7 @@ td[data-duration-highlight] .overview-model-duration-bar { background: color-mix
   .overview-phase-label { gap: 5px; font-size: .76rem; overflow-wrap: normal; }
   .overview-phase-label small { font-size: .67rem; }
   .overview-wall-phases, .overview-wall-matchup { grid-template-columns: 1fr; }
+  .overview-paired-wall .overview-wall-matchup { grid-template-columns: 1fr; }
   .overview-wall-phases > .overview-wall-contender { margin-block-start: 0; }
   .overview-wall-versus { grid-column: auto; }
   .overview-wall-matchup { gap: 3px; }

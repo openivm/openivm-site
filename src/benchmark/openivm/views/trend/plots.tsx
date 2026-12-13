@@ -48,7 +48,7 @@ export function TrendPlot({ title, description, commits, series, format = time }
           return <g key={tick}><line x1={axisLeft} x2={axisRight} y1={y(value)} y2={y(value)} stroke="#d7e1eb" />
             <text x={axisLeft - 7} y={y(value) + 3} text-anchor="end">{format(value)}</text></g>;
         })}
-        {ticks.map(i => <text key={i} x={x(i)} y={axisBottom + 18} text-anchor="middle">{date(commits[i])}</text>)}
+        {ticks.map(i => <text key={i} x={x(i)} y={axisBottom + 18} text-anchor="middle">{commits[i].label ?? date(commits[i])}</text>)}
         {visible.map(item => {
           let inPath = false;
           const path = item.values.map((value, i) => {

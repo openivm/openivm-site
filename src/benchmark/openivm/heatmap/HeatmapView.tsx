@@ -1,7 +1,8 @@
 import { useLabels } from '../labels';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { KeyboardEvent, MouseEvent } from 'preact/compat';
-import { commitLabel, comparisonText, heatStrength, modelCells, percentChange, percentHeatCap, rankedModels, saturationNote, seriesLabels, shortSha, summarize, time, trendPositions } from './metrics';
+import { commitLabel, comparisonText, heatStrength, modelCells, pairedSeriesKeys, percentChange, percentHeatCap, rankedModels, saturationNote, seriesKeys, seriesLabels, shortSha, summarize, time, trendPositions } from './metrics';
+import type { ComparisonSelection } from '../../comparison';
 import type { ColorMode, SeriesKey, SortMode, SortOrder, TimingCell, TrendCommit, TrendModel } from './metrics';
 import { commitStamp, signed, timing } from './timing-matrix';
 import { href } from '../app/routes';
@@ -47,6 +48,7 @@ export interface HeatmapProps {
   colorMode?: ColorMode;
   sortMode?: SortMode;
   params?: URLSearchParams;
+  comparison?: ComparisonSelection;
   onSelectCell?: (project: string, model: string | undefined, commit: TrendCommit) => void;
 }
 
@@ -134,7 +136,7 @@ const route = (project: string, model: string | undefined, params?: URLSearchPar
   ? `project/${encodeURIComponent(project)}` : `query/${encodeURIComponent(project)}/${encodeURIComponent(model)}`, params);
 
 export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, localOverlay = true, colorMode = 'history', sortMode = 'regression',
-  params, onSelectCell }: HeatmapProps) {
+  params, comparison, onSelectCell }: HeatmapProps) {
   const { seriesLabels } = useLabels();
   const name = useId();
   const [sort, setSort] = useState(sortMode);
@@ -151,7 +153,7 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
   const scroll = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const series = mode === 'speedup' ? 'incremental' : batch;
+  const series = !comparison && mode === 'speedup' ? 'incremental' : batch;
   const history = useMemo(() => commits.filter(commit => localOverlay || commit.source !== 'local'), [commits, localOverlay]);
   const domain = useMemo(() => windowCommits(history, limit), [history, limit]);
   const visible = useMemo(() => new Set(domain.map(commit => commit.id)), [domain]);
@@ -182,7 +184,7 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
     }
     return groups;
   }, [runs, visible]);
-  const headHeight = (showMachines ? 104 : 86) + (parityByCommit.size ? 17 : 0);
+  const headHeight = (showMachines ? 104 : 86) + (parityByCommit.size ? 17 : 0) + (comparison ? 18 : 0);
   const hasLocal = domain.some(commit => commit.source === 'local');
   const hasCloud = domain.some(commit => commit.source === 'cloud');
   const groups = useMemo(() => {
@@ -194,12 +196,12 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
       else byProject.set(model.project, [model]);
     }
     return [...byProject].sort(([a], [b]) => a.localeCompare(b)).map(([key, entries]) => {
-      const rows = rankedModels(entries, history, sort, series, order).map(({ model }): GridRow => ({
-        project: key, model, count: 1, cells: modelCells(model, history, mode, compareLocal, series).filter((_, index) => visible.has(history[index].id)),
+      const rows = rankedModels(entries, history, sort, series, order, comparison?.main).map(({ model }): GridRow => ({
+        project: key, model, count: 1, cells: modelCells(model, history, mode, compareLocal, series, comparison?.main).filter((_, index) => visible.has(history[index].id)),
       }));
       return { rows, summary: { project: key, count: rows.length, cells: domain.map((_, i) => summarize(rows.map(row => row.cells[i]))) } };
     });
-  }, [models, domain, history, visible, project, sort, mode, series, compareLocal, order]);
+  }, [models, domain, history, visible, project, sort, mode, series, compareLocal, order, comparison]);
   const modelCount = groups.reduce((count, group) => count + group.rows.length, 0);
   const grid = useMemo<GridRow[]>(() => groups.flatMap(({ rows, summary }) => collapsed.has(summary.project) ? [summary] : [summary, ...rows]), [groups, collapsed]);
   const trends = useMemo(() => grid.map(row => trendPositions(row.cells.map(cell => cell.failed ? undefined : cell.seconds), 4, 14)), [grid]);
@@ -213,7 +215,7 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
   const activeCell = grid[cursor.row]?.cells[cursor.col];
   const hoverCell = hover ? grid[hover.row]?.cells[hover.col] : undefined;
   const valid = domain.length > 0 && grid.length > 0;
-  const baselineFor = (commit: TrendCommit) => mode === 'speedup' ? 'Without OpenIVM'
+  const baselineFor = (commit: TrendCommit) => comparison ? 'Main' : mode === 'speedup' ? 'Without OpenIVM'
     : commit.source === 'local' && compareLocal ? 'Latest cloud commit'
     : mode === 'previous' ? 'Previous commit' : 'History median';
 
@@ -351,15 +353,16 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
 
   return <section className="trend-panel heat-panel" aria-labelledby={`${name}-title`}>
     <header className="trend-head">
-      <div><p className="trend-kicker">COMMIT HISTORY · SF{sf}</p><h2 id={`${name}-title`}>Query performance heatmap</h2>
-        <p>{modelCount.toLocaleString()} models · {domain.length.toLocaleString()} commits · Oldest to newest</p></div>
+      <div><p className="trend-kicker">{comparison ? 'PAIRED COMPARISON' : 'COMMIT HISTORY'} · SF{sf}</p><h2 id={`${name}-title`}>Query performance heatmap</h2>
+        <p>{modelCount.toLocaleString()} models · {domain.length.toLocaleString()} {comparison ? 'executions · Main then PR' : 'commits · Oldest to newest'}</p></div>
       <div className="trend-controls">
-        <div><label>Color<select value={mode} aria-describedby={`${name}-color`} onChange={event => { setMode(event.currentTarget.value as ColorMode); setCompareLocal(false); }}>{Object.entries(colorModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><small id={`${name}-color`}>{hasCloud || mode === 'speedup' ? explanations[mode] : 'Compared with earlier local commits.'}</small></div>
-        <div><label>Batch<select value={series} aria-describedby={`${name}-batch`} disabled={mode === 'speedup'} onChange={event => setBatch(event.currentTarget.value === 'create' ? 'create' : 'incremental')}><option value="create">Batch 1</option><option value="incremental">Batch 2</option></select></label><small id={`${name}-batch`}>{mode === 'speedup' ? 'Same-family comparisons use Batch 2.' : series === 'create' ? 'Recorded model execution in Batch 1.' : 'Recorded model execution in Batch 2.'}</small></div>
+        {comparison ? <div><strong>Color: vs main</strong><small>Same exact model and batch. Color shows the raw difference, not a significance test.</small></div>
+          : <div><label>Color<select value={mode} aria-describedby={`${name}-color`} onChange={event => { setMode(event.currentTarget.value as ColorMode); setCompareLocal(false); }}>{Object.entries(colorModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><small id={`${name}-color`}>{hasCloud || mode === 'speedup' ? explanations[mode] : 'Compared with earlier local commits.'}</small></div>}
+        <div><label>Batch<select value={series} aria-describedby={`${name}-batch`} disabled={!comparison && mode === 'speedup'} onChange={event => setBatch(event.currentTarget.value === 'create' ? 'create' : event.currentTarget.value === 'batch3' ? 'batch3' : 'incremental')}><option value="create">Batch 1</option><option value="incremental">Batch 2</option>{comparison && <option value="batch3">Batch 3</option>}</select></label><small id={`${name}-batch`}>{!comparison && mode === 'speedup' ? 'Same-family comparisons use Batch 2.' : `Recorded model execution in Batch ${series === 'create' ? 1 : series === 'batch3' ? 3 : 2}.`}</small></div>
         <div><label>Sort models<select value={sort} aria-describedby={`${name}-sort`} onChange={event => {
           const next = event.currentTarget.value as SortMode;
           setSort(next); setOrder(next === 'name' ? 'asc' : 'desc');
-        }}>{Object.entries(sortModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><small id={`${name}-sort`}>{sortHelp[sort]}</small></div>
+        }}>{Object.entries(sortModes).map(([key, label]) => <option key={key} value={key}>{comparison && key === 'regression' ? 'PR change vs main' : label}</option>)}</select></label><small id={`${name}-sort`}>{comparison && sort === 'regression' ? 'PR vs main for this batch.' : sortHelp[sort]}</small></div>
         <div><label>Order<select value={order} aria-describedby={`${name}-order`} onChange={event => setOrder(event.currentTarget.value === 'asc' ? 'asc' : 'desc')}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label><small id={`${name}-order`}>Missing values always come last.</small></div>
       </div>
     </header>
@@ -391,7 +394,7 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
                     {next !== undefined && <line x1={colWidth / 2} y1={y(value)} x2={colWidth} y2={(y(value) + y(next)) / 2} />}
                     <circle cx={colWidth / 2} cy={y(value)} r="2.1" />
                   </>}
-                </svg><time dateTime={new Date(commit.at).toISOString()}>{commitStamp(commit).replace(/ (\d\d:\d\d:\d\d UTC)$/, '\n$1')}</time><code>{shortSha(commit)}{commit.source === 'local' && ' · Local'}</code>
+                </svg>{commit.label && <strong>{commit.label}</strong>}<time dateTime={new Date(commit.at).toISOString()}>{commitStamp(commit).replace(/ (\d\d:\d\d:\d\d UTC)$/, '\n$1')}</time><code>{shortSha(commit)}{commit.source === 'local' && ' · Local'}</code>
                 {showMachines && <div className="heat-commit-machines">{machines?.map(badge => <MachineBadge key={badge.number} {...badge} />)}</div>}
                 {parity && (parity.size === 1 ? <RunParity status={[...parity][0]} compact /> : <small>Mixed parity</small>)}
               </div>;
@@ -414,11 +417,11 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
     {detail && <dialog ref={dialog} className="trend-drawer" aria-labelledby={`${name}-detail`} onClose={() => setDetail(undefined)} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="trend-drawer-content"><div className="trend-head"><p className="trend-kicker">COMMIT DETAIL</p><button type="button" onClick={() => dialog.current?.close()} aria-label="Close detail">Close</button></div>
         <h2 id={`${name}-detail`}>{detail.row.model?.name ?? detail.row.project}</h2><p>{detail.row.model ? `${detail.row.project} · ` : ''}{commitLabel(detail.commit)}</p>
-        <dl><dt>{seriesLabels[series]}</dt><dd>{time(detail.cell.seconds)}</dd><dt>Comparison</dt><dd>{comparisonText(detail.cell, mode)}</dd>
+        <dl><dt>{seriesLabels[series]}</dt><dd>{time(detail.cell.seconds)}</dd><dt>{comparison ? 'Change vs main' : 'Comparison'}</dt><dd>{comparisonText(detail.cell, comparison ? 'history' : mode)}</dd>
           {detail.cell.failed && <><dt>Status</dt><dd>{detail.cell.state ?? 'failed'}</dd></>}
-          {detail.row.model ? Object.entries(seriesLabels).map(([key, label]) => {
-            const sample = detail.row.model?.samples.get(detail.commit.id)?.[key as SeriesKey];
-            return sample && <div key={key}><dt>{label}</dt><dd>{time(sample.seconds)} · {sample.status}{sample.mode ? ` · ${sample.mode}` : ''}<ModelParity evidence={sample} /></dd></div>;
+          {detail.row.model ? (comparison ? pairedSeriesKeys : seriesKeys).map(key => {
+            const sample = detail.row.model?.samples.get(detail.commit.id)?.[key];
+            return sample && <div key={key}><dt>{seriesLabels[key]}</dt><dd>{time(sample.seconds)} · {sample.status}{sample.mode ? ` · ${sample.mode}` : ''}<ModelParity evidence={sample} /></dd></div>;
           }) : <><dt>Model timings recorded</dt><dd>{detail.cell.coverage ?? 0} / {detail.row.count}</dd></>}
         </dl>
         <a href={route(detail.row.project, detail.row.model?.id, params)} onClick={() => dialog.current?.close()}>Open {detail.row.model ? 'query' : 'project'} history →</a>

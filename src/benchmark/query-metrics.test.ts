@@ -4,6 +4,8 @@ import type { Row, Run } from './data.ts';
 import { difference, historical, measurement, pairModels, timingIndex } from './query-metrics.ts';
 import { toSnapshot } from './openivm/data/api.ts';
 import { durationChange, modelCells } from './openivm/heatmap/metrics.ts';
+import { runIdentity } from './data.ts';
+import { displayMargin, engineTotal, pairedComparison } from './comparison.ts';
 
 const run = (id: string, time = 1, other: Partial<Run> = {}): Run => ({
   commit_sha: id, committed_at: time, subject: '', branch: 'main', workload: 'tpc-di', scale_factor: 10, runner: 'runner-a', ...other,
@@ -87,7 +89,8 @@ test('reference UI adapter keeps real engine batches, exact model identity and u
   assert.deepEqual([point.create?.seconds, point.incremental?.seconds, point.batch3?.seconds, point.spark?.seconds], [8, 2, 1.25, 10]);
   assert.equal(data.phases.get(r.workload)?.get('a')?.incremental, 30);
   assert.equal(data.phases.get(r.workload)?.get('a')?.spark, 100);
-  assert.deepEqual(Object.keys(data.states.get('a')!), ['create', 'incremental', 'spark']);
+  assert.deepEqual(Object.keys(data.states.get('a')!), ['create', 'incremental', 'spark', 'batch3']);
+  assert.equal(data.states.get('a')?.batch3.value, 12);
   assert.equal(point.incremental?.kind, 'gold / model');
   for (const field of ['rows', 'bytes', 'materialization', 'compile', 'parity_status', 'mode'] as const) assert.equal(point.incremental?.[field], undefined);
   assert.equal(data.models.find(m => m.id === 'model.other')?.samples.get('a')?.incremental?.status, 'missing');
@@ -159,4 +162,57 @@ test('reference UI adapter exposes ambiguous, failed, zero-reference and recorde
   const ambiguous = toSnapshot([r, { ...r, runner: 'another-runner' }], [], rows, 'duckdb', r.workload, 10, 'runner-a');
   assert.equal(ambiguous.models[0].samples.get('a')?.incremental?.status, 'ambiguous');
   assert.equal(ambiguous.runs[0].ambiguous, true);
+});
+
+test('paired same-SHA executions retain separate batches, exact model IDs and the explicit main baseline', () => {
+  const main = run('a'.repeat(40), 1, {
+    comparison_id: '42.2', comparison_role: 'main', execution_id: '42.2.main', execution_order: 1,
+    source_repo: 'openivm/openivm-spark', input_id: `sha256:${'b'.repeat(64)}`, config_id: `sha256:${'c'.repeat(64)}`,
+  });
+  const pr = { ...main, comparison_role: 'pr', execution_id: '42.2.pr', execution_order: 2 };
+  const comparison = pairedComparison([pr, main], 'paired-comparison', '42.2')!;
+  const models = [main, pr].flatMap((run, i) => [
+    model(run, 'spark-openivm', [2, 5][i], { execution_id: run.execution_id, comparison_role: run.comparison_role }),
+    model(run, 'spark-openivm', [8, 0][i], { execution_id: run.execution_id, comparison_role: run.comparison_role, model_id: 'model.b' }),
+  ]);
+  const batches = [main, pr].flatMap((run, i) => [1, 2, 3].map(batch => ({
+    commit_sha: run.commit_sha, committed_at: run.committed_at, execution_id: run.execution_id,
+    comparison_role: run.comparison_role, engine: 'spark-openivm', batch, status: 'succeeded', duration_s: batch * 10 + i,
+  })));
+  const snapshot = toSnapshot([pr, main], batches, models, 'spark', main.workload, 10, '', comparison);
+  assert.deepEqual(snapshot.commits.map(commit => [commit.id, commit.sha, commit.label]), [
+    [runIdentity(main), main.commit_sha, 'Main'], [runIdentity(pr), pr.commit_sha, 'PR'],
+  ]);
+  assert.deepEqual([...snapshot.totals.values()].map(total => total.value), [60, 63]);
+  assert.ok(snapshot.runs.every(run => !run.ambiguous));
+  assert.ok([...snapshot.phases.get(main.workload)!.values()].every(phases => phases.spark === undefined));
+  const query = snapshot.models.find(model => model.id === 'model.a')!;
+  const cells = modelCells(query, snapshot.commits, 'history', false, 'incremental', snapshot.comparison!.main);
+  assert.deepEqual(cells.map(cell => [cell.seconds, cell.reference]), [[2, 2], [5, 2]]);
+  assert.equal(snapshot.models.find(model => model.id === 'model.b')?.samples.get(runIdentity(pr))?.incremental?.seconds, 0);
+  assert.throws(() => pairedComparison([main, { ...pr, input_id: `sha256:${'d'.repeat(64)}` }], 'paired-comparison'), /input_id/);
+  assert.throws(() => pairedComparison([main, { ...pr, execution_id: main.execution_id }], 'paired-comparison'), /distinct/);
+});
+
+test('execution joins never fall back to SHA for missing IDs, conflicting roles or duplicate records', () => {
+  const r = run('same-sha', 1, { execution_id: '42.2.main', comparison_role: 'main' });
+  const legacy = model(r, 'spark-openivm', 9);
+  const valid = { ...legacy, execution_id: r.execution_id, comparison_role: r.comparison_role };
+  const get = (rows: Row[]) => measurement(timingIndex(rows, [r], 'model'), r, 'spark-openivm', 2, 'model.a');
+  assert.equal(get([legacy]).state, 'missing');
+  assert.equal(get([{ ...valid, comparison_role: 'pr' }]).state, 'ambiguous');
+  assert.equal(get([valid, valid]).state, 'ambiguous');
+  assert.equal(get([{ ...valid, execution_id: '42.1.main' }]).state, 'missing');
+  const batches = [1, 2].map(batch => ({ ...valid, batch, status: 'succeeded', duration_s: 0 }));
+  assert.equal(engineTotal(timingIndex(batches, [r], 'batch'), r).state, 'missing');
+});
+
+test('single-pass display margins use both strict thresholds and retain zero-reference uncertainty', () => {
+  assert.equal(displayMargin(1, 16), 'Within display margin');
+  assert.equal(displayMargin(1.01, 15), 'Within display margin');
+  assert.equal(displayMargin(1.01, 15.01), 'Slower beyond display margin');
+  assert.equal(displayMargin(-1.01, -15.01), 'Faster beyond display margin');
+  assert.equal(displayMargin(5, 16, 5), 'Within display margin');
+  assert.equal(displayMargin(5.01, 15.01, 5), 'Slower beyond display margin');
+  assert.equal(displayMargin(5, undefined), 'No comparable percentage');
 });

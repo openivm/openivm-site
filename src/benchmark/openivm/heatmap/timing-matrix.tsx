@@ -14,7 +14,8 @@ export const tone = (value: number | undefined) => value === undefined ? '' : va
 export function CommitHeader({ commit, selected, onClick }: { commit: TrendCommit; selected: boolean; onClick: () => void }) {
   const local = commit.source === 'local';
   return <button type="button" className={`timing-commit${local ? ' timing-local' : ''}`} aria-pressed={selected}
-    title={`${commit.sha} · ${commitStamp(commit)}${local ? ' · Local snapshot' : ''}`} onClick={onClick}>
+    title={`${commit.label ? `${commit.label} · ` : ''}${commit.sha} · ${commitStamp(commit)}${local ? ' · Local snapshot' : ''}`} onClick={onClick}>
+    {commit.label && <span className="timing-role">{commit.label}</span>}
     <time dateTime={new Date(commit.at).toISOString()}>{utcDate.format(commit.at)}<br />{utcClock.format(commit.at)}</time>
     <code>{commit.sha.slice(0, 7)}</code>{local && <small>Local</small>}
   </button>;

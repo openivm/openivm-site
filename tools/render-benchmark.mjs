@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
 const required = ['url', 'expected-role', 'expected-execution-id', 'expected-sha', 'expected-parquet-sha256', 'output', 'receipt'];
 const usage = `Usage: node tools/render-benchmark.mjs
@@ -15,6 +17,13 @@ Uses the site's real Export to PNG button. Requires Playwright Chromium:
   npx playwright install --with-deps chromium
 `;
 const digest = value => createHash('sha256').update(value).digest('hex');
+function siteRevision() {
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  const git = args => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  if (git(['status', '--porcelain', '--untracked-files=all']))
+    throw new Error('Pinned rendering requires a clean committed site checkout; keep exported artifacts outside it.');
+  return git(['rev-parse', 'HEAD']);
+}
 function httpUrl(value, base) {
   const url = new URL(value, base);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
@@ -44,6 +53,7 @@ async function main() {
   const output = resolve(values.output), receiptPath = resolve(values.receipt);
   if (!/\.png$/i.test(output) || !/\.json$/i.test(receiptPath))
     throw new Error('Use a .png output and a .json receipt path.');
+  const rendererSha = siteRevision();
 
   const response = await fetch(source, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(120_000) });
   if (!response.ok) {
@@ -78,7 +88,7 @@ async function main() {
     const shell = page.locator('.benchmark-shell');
     async function identity() {
       const state = await shell.evaluate(node => Object.fromEntries(
-        ['status', 'role', 'execution-id', 'sha', 'comparison-id', 'etag'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
+        ['status', 'role', 'execution-id', 'sha', 'comparison-id', 'etag', 'renderer-sha'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
       ));
       if (state.status !== 'ready') {
         const message = await page.locator('.openivm-benchmark[data-active="true"] [role="alert"]').allTextContents();
@@ -88,6 +98,7 @@ async function main() {
         throw new Error(`Selected run does not match the requested ${role} execution and tested SHA.`);
       if (!state['comparison-id']) throw new Error('Selected run has no explicit comparison identity.');
       if (state.etag !== etag) throw new Error('Browser ranges are not pinned to the verified Parquet ETag.');
+      if (state['renderer-sha'] !== rendererSha) throw new Error('The served site build does not match the pinned renderer checkout.');
       const activeUrl = new URL(page.url());
       const activeSource = activeUrl.searchParams.get('data');
       if (!activeSource || httpUrl(activeSource, activeUrl).href !== source.href)
@@ -126,9 +137,11 @@ async function main() {
     const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
     if (!width || !height || width > 16384 || height > 16384 || width * height > 32_000_000)
       throw new Error('Downloaded PNG dimensions are invalid or exceed the capture limits.');
+    if (siteRevision() !== rendererSha) throw new Error('The renderer checkout changed during export.');
     const receipt = {
       role, execution_id: after['execution-id'], sha, comparison_id: after['comparison-id'],
       parquet_etag: etag, parquet_sha256: parquetSha, png_sha256: digest(png), width, height,
+      renderer_commit_sha: rendererSha,
     };
     await mkdir(dirname(output), { recursive: true });
     await mkdir(dirname(receiptPath), { recursive: true });

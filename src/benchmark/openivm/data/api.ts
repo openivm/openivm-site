@@ -1,5 +1,7 @@
 import type { Row, Run } from '../../data';
-import { epoch } from '../../data.ts';
+import { epoch, runIdentity } from '../../data.ts';
+import { comparisonSelection, engineTotal } from '../../comparison.ts';
+import type { Comparison } from '../../comparison.ts';
 import { measurement, timingIndex } from '../../query-metrics.ts';
 import type { Measurement } from '../../query-metrics';
 import type { Family } from '../labels';
@@ -11,6 +13,7 @@ export interface ModelRow {
   parity_used_ulp_fallback?: boolean | null;
 }
 export interface RunRow {
+  id: string;
   raw: Run;
   project: string;
   runner_name: string;
@@ -22,35 +25,36 @@ export interface RunRow {
 export interface Snapshot extends TrendData {
   runs: RunRow[];
   states: ReadonlyMap<string, Record<SeriesKey, Measurement>>;
+  totals: ReadonlyMap<string, Measurement>;
 }
-export const rowSampleKey = (run: RunRow) => run.commit_sha;
+export const rowSampleKey = (run: RunRow) => run.id;
 export const machineKey = (run: RunRow) => run.ambiguous ? undefined : run.runner_name;
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
-export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Family, project: string, scale: number, runner = ''): Snapshot {
+export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Family, project: string, scale: number, runner = '', comparison?: Comparison): Snapshot {
   const eligible = runs.filter(run => run.workload === project && run.scale_factor === scale);
-  const candidates = runner ? eligible.filter(run => run.runner === runner) : eligible;
-  const raw = [...new Map(candidates.map(run => [run.commit_sha, run])).values()]
-    .sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha));
+  const candidates = runner && !comparison ? eligible.filter(run => run.runner === runner) : eligible;
+  const raw = [...new Map(candidates.map(run => [runIdentity(run), run])).values()]
+    .sort((a, b) => comparison ? Number(a.execution_order) - Number(b.execution_order)
+      : a.committed_at - b.committed_at || runIdentity(a).localeCompare(runIdentity(b)));
   const modelsIndex = timingIndex(rows, runs, 'model'), batchesIndex = timingIndex(batches, runs, 'batch');
   const phases: Record<SeriesKey, [string, number]> = {
     create: [`${family}-openivm`, 1], incremental: [`${family}-openivm`, 2], spark: [family, 2],
+    batch3: [`${family}-openivm`, 3],
   };
   const keys = Object.keys(phases) as SeriesKey[];
-  const modelPhases = { ...phases, batch3: [`${family}-openivm`, 3] as [string, number] };
-  const modelKeys = Object.keys(modelPhases) as (SeriesKey | 'batch3')[];
-  const ids = new Set(raw.map(run => run.commit_sha));
+  const ids = new Set(raw.map(runIdentity));
   const catalog = new Map<string, Row>();
   for (const row of rows) {
-    if (ids.has(String(row.commit_sha)) && typeof row.model_id === 'string'
-      && modelKeys.some(key => modelPhases[key][0] === row.engine && modelPhases[key][1] === row.batch)) catalog.set(row.model_id, row);
+    if (ids.has(runIdentity(row)) && typeof row.model_id === 'string'
+      && keys.some(key => phases[key][0] === row.engine && phases[key][1] === row.batch)) catalog.set(row.model_id, row);
   }
   const models: TrendModel[] = [...catalog].map(([id, descriptor]) => ({
     id, name: text(descriptor.model_name) ?? id, project,
     samples: new Map(raw.map(run => {
       const sample: Partial<Record<SeriesKey | 'batch3', ModelSample>> = {};
-      for (const key of modelKeys) {
-        const result = measurement(modelsIndex, run, ...modelPhases[key], id);
+      for (const key of keys) {
+        const result = measurement(modelsIndex, run, ...phases[key], id);
         const row = result.row;
         sample[key] = {
           seconds: result.value, status: result.state === 'ok' ? 'success' : result.state,
@@ -58,26 +62,32 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
           mode: row?.incremental === true ? 'incremental' : row?.incremental === false ? 'not_incremental' : undefined,
         };
       }
-      return [run.commit_sha, sample];
+      return [runIdentity(run), sample];
     })),
   }));
-  const states = new Map(raw.map(run => [run.commit_sha, {
+  const states = new Map(raw.map(run => [runIdentity(run), {
     create: measurement(batchesIndex, run, ...phases.create),
     incremental: measurement(batchesIndex, run, ...phases.incremental),
     spark: measurement(batchesIndex, run, ...phases.spark),
+    batch3: measurement(batchesIndex, run, ...phases.batch3),
   }]));
-  const timings = new Map(raw.map(run => [run.commit_sha, Object.fromEntries(
+  const timings = new Map(raw.map(run => [runIdentity(run), Object.fromEntries(
     keys.flatMap(key => {
-      const value = states.get(run.commit_sha)?.[key].value;
+      const value = states.get(runIdentity(run))?.[key].value;
       return value === undefined ? [] : [[key, value]];
     }),
   ) as Partial<Record<SeriesKey, number>>]));
   return {
-    commits: raw.map(run => ({ id: run.commit_sha, sha: run.commit_sha, at: run.committed_at, source: 'cloud', sample: run.commit_sha })),
+    commits: raw.map(run => ({ id: runIdentity(run), sha: run.commit_sha, at: run.committed_at, source: 'cloud', sample: runIdentity(run),
+      label: comparison ? run.comparison_role === 'main' ? 'Main' : `PR${run.pr_number ? ` #${run.pr_number}` : ''}` : undefined })),
     projects: raw.length ? [project] : [], models, phases: new Map([[project, timings]]), states,
-    runs: raw.map(run => ({
-      raw: run, project, runner_name: text(run.runner) ?? 'Not recorded', started_at: epoch(run.started_at),
-      commit_sha: run.commit_sha, ambiguous: (batchesIndex.commits.get(run.commit_sha)?.length ?? 0) !== 1,
+    totals: new Map(comparison ? raw.map(run => [runIdentity(run), engineTotal(batchesIndex, run)]) : []),
+    comparison: comparison ? comparisonSelection(comparison) : undefined,
+    runs: raw.map((run): RunRow => ({
+      raw: run, id: runIdentity(run), project, runner_name: text(run.runner) ?? 'Not recorded', started_at: epoch(run.started_at),
+      commit_sha: run.commit_sha, ambiguous: (batchesIndex.runsByIdentity.get(runIdentity(run))?.length ?? 0) !== 1,
+      parity_status: run.validation_status === 'not_run' ? 'not_checked'
+        : run.validation_status === 'passed' && run.validation_mode !== 'disabled' ? 'passed' : undefined,
     })),
   };
 }

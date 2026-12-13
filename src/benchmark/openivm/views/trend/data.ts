@@ -8,6 +8,7 @@ export interface TrendScope {
   params?: URLSearchParams;
   localOverlay?: boolean;
   fleet?: ReadonlyMap<string, MachineBadgeData>;
+  selectRun?: (id: string) => void;
 }
 
 export function useTrendData(scope: TrendScope, project?: string): { data: Snapshot; error?: string } {

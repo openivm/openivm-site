@@ -1,10 +1,12 @@
 import type { ModelRow } from '../data/api';
+import type { ComparisonSelection } from '../../comparison';
 
 export type ColorMode = 'history' | 'previous' | 'speedup';
 export type SortMode = 'regression' | 'time' | 'name';
 export type SortOrder = 'asc' | 'desc';
-export type SeriesKey = 'create' | 'incremental' | 'spark';
+export type SeriesKey = 'create' | 'incremental' | 'spark' | 'batch3';
 export const seriesKeys = ['create', 'incremental', 'spark'] as const satisfies readonly SeriesKey[];
+export const pairedSeriesKeys = ['create', 'incremental', 'batch3'] as const satisfies readonly SeriesKey[];
 
 export interface TrendCommit {
   sample: string;
@@ -12,6 +14,7 @@ export interface TrendCommit {
   sha: string;
   at: number;
   source: 'cloud' | 'local';
+  label?: string;
 }
 
 export interface ModelSample extends Pick<ModelRow, 'parity_status' | 'parity_category' | 'parity_used_ulp_fallback'> {
@@ -38,12 +41,14 @@ export interface TrendData {
   models: TrendModel[];
   projects: string[];
   phases: ReadonlyMap<string, ReadonlyMap<string, Partial<Record<SeriesKey, number>>>>;
+  comparison?: ComparisonSelection;
 }
 
 export const seriesLabels = {
   create: 'OpenIVM 路 Batch 1',
   incremental: 'OpenIVM 路 Batch 2',
   spark: 'Without OpenIVM 路 Batch 2',
+  batch3: 'OpenIVM 路 Batch 3',
 } satisfies Record<SeriesKey, string>;
 
 export const percentHeatCap = 100;
@@ -85,6 +90,10 @@ export function durationChange(reference: number | undefined, duration: number |
 
 export function medianRow(durations: readonly (number | undefined)[]) {
   const reference = median(durations.filter(observed));
+  return referenceRow(durations, reference);
+}
+
+export function referenceRow(durations: readonly (number | undefined)[], reference: number | undefined) {
   return {
     reference,
     cells: durations.map(value => {
@@ -148,7 +157,7 @@ export function latestIndex(commits: readonly TrendCommit[], source: TrendCommit
   return -1;
 }
 
-export function modelCells(model: TrendModel, commits: readonly TrendCommit[], mode: ColorMode, compareLocal: boolean, series: Exclude<SeriesKey, 'spark'>) {
+export function modelCells(model: TrendModel, commits: readonly TrendCommit[], mode: ColorMode, compareLocal: boolean, series: Exclude<SeriesKey, 'spark'>, referenceId?: string) {
   const latestCloud = latestIndex(commits, 'cloud');
   const absolute = (id: string) => secondsOf(model.samples.get(id)?.[series]);
   const history: number[] = [];
@@ -156,7 +165,7 @@ export function modelCells(model: TrendModel, commits: readonly TrendCommit[], m
   return commits.map((commit): TimingCell => {
     const sample = model.samples.get(commit.id)?.[series];
     const seconds = absolute(commit.id);
-    const reference = mode === 'speedup' ? secondsOf(model.samples.get(commit.id)?.spark)
+    const reference = referenceId ? absolute(referenceId) : mode === 'speedup' ? secondsOf(model.samples.get(commit.id)?.spark)
       : commit.source === 'local' && compareLocal ? (latestCloud < 0 ? undefined : absolute(commits[latestCloud].id))
       : mode === 'previous' ? previous : median(history);
     if (commit.source === 'cloud' || latestCloud === -1) {
@@ -191,11 +200,11 @@ export function summarize(cells: readonly TimingCell[]): TimingCell {
 }
 
 export function rankedModels(models: readonly TrendModel[], commits: readonly TrendCommit[], sort: SortMode, series: Exclude<SeriesKey, 'spark'>,
-  order: SortOrder = sort === 'name' ? 'asc' : 'desc') {
+  order: SortOrder = sort === 'name' ? 'asc' : 'desc', referenceId?: string) {
   const cloud = latestIndex(commits, 'cloud');
   const latest = cloud === -1 ? commits.length - 1 : cloud;
   const direction = order === 'asc' ? 1 : -1;
-  return models.map(model => ({ model, latest: modelCells(model, commits, 'history', false, series)[latest] }))
+  return models.map(model => ({ model, latest: modelCells(model, commits, 'history', false, series, referenceId)[latest] }))
     .sort((a, b) => {
       const byName = a.model.name.localeCompare(b.model.name) || a.model.id.localeCompare(b.model.id);
       if (sort === 'name') return direction * byName;
@@ -213,7 +222,7 @@ export const time = (value: number | null | undefined) => !observed(value) ? '鈥
 export const shortSha = (commit: TrendCommit) => commit.sha.slice(0, 7);
 export const date = (commit: TrendCommit) => new Date(commit.at).toLocaleDateString('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const utcTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
-export const commitLabel = (commit: TrendCommit) => `${shortSha(commit)} 路 ${utcTime.format(commit.at)} UTC${commit.source === 'local' ? ' 路 Local' : ''}`;
+export const commitLabel = (commit: TrendCommit) => `${commit.label ? `${commit.label} 路 ` : ''}${shortSha(commit)} 路 ${utcTime.format(commit.at)} UTC${commit.source === 'local' ? ' 路 Local' : ''}`;
 
 export function comparisonText(cell: TimingCell, mode: ColorMode) {
   if (cell.score === undefined) return 'No comparable baseline';

@@ -1,4 +1,5 @@
-import type { RunRow } from '../data/api';
+import type { RunRow, Snapshot } from '../data/api';
+import { displayMargin } from '../../comparison';
 import { useLabels } from '../labels';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CSSProperties, KeyboardEvent } from 'preact/compat';
@@ -6,22 +7,22 @@ import { href } from '../app/routes.js';
 import { CommitMatrix } from '../heatmap/CommitMatrix.js';
 import type { MachineBadgeData } from '../heatmap/CommitMatrix.js';
 import { commitStamp, signed, timing, tone } from '../heatmap/timing-matrix.js';
-import { durationChange, heatStrength, medianRow, percentHeatCap, secondsOf, seriesKeys } from '../heatmap/metrics.js';
+import { durationChange, heatStrength, medianRow, pairedSeriesKeys, percentHeatCap, referenceRow, secondsOf, seriesKeys } from '../heatmap/metrics.js';
 import type { SeriesKey, TrendData, TrendModel } from '../heatmap/metrics.js';
 import { ModelParity, RunParity } from './parity.js';
 import './overview.css';
 
 
-const phaseRoles = { create: 'Context', incremental: 'OpenIVM', spark: 'Without OpenIVM' };
+const phaseRoles = { create: 'Context', incremental: 'OpenIVM', spark: 'Without OpenIVM', batch3: 'OpenIVM' };
 
-const phaseValue = (value: string): SeriesKey => seriesKeys.find(phase => phase === value) ?? 'incremental';
+const phaseValue = (value: string): SeriesKey => [...seriesKeys, ...pairedSeriesKeys].find(phase => phase === value) ?? 'incremental';
 
 export function WallClock({ run, phases }: { run: RunRow; phases: Partial<Record<SeriesKey, number>> }) {
   const { phaseLabels, family } = useLabels();
   const { change, percent } = durationChange(
     phases.spark, phases.incremental,
   );
-  const values = Object.values(phases);
+  const values = seriesKeys.map(key => phases[key]).filter((value): value is number => value !== undefined);
   const max = Math.max(0, ...values), min = values.length ? Math.min(...values) : 0;
   const barWidth = (seconds: number) => `${max ? 100 * seconds / max : 0}%`;
   const bar = (phase: SeriesKey) => {
@@ -72,20 +73,52 @@ export function WallClock({ run, phases }: { run: RunRow; phases: Partial<Record
   </section>;
 }
 
-function MiniHistory({ commits, model, phase, selected }: {
-  commits: TrendData['commits']; model: TrendModel; phase: SeriesKey; selected: string;
+export function PairedWallClock({ data }: { data: Snapshot }) {
+  const comparison = data.comparison;
+  if (!comparison) return null;
+  const main = data.totals.get(comparison.main), pr = data.totals.get(comparison.pr);
+  const { change, percent } = durationChange(main?.value, pr?.value);
+  const maximum = Math.max(main?.value ?? 0, pr?.value ?? 0);
+  const width = (seconds: number) => `${maximum ? 100 * seconds / maximum : 0}%`;
+  return <section className="panel overview-wall overview-paired-wall" aria-labelledby="wall-title">
+    <div className="overview-wall-header"><p className="eyebrow">Timed E2E / Batches 1 + 2 + 3</p></div>
+    <h2 id="wall-title">Spark OpenIVM: main vs PR</h2>
+    <strong className="overview-wall-change" aria-live="polite">
+      {change === undefined ? 'E2E comparison unavailable' : <>
+        <u className={tone(change).trim()}>{signed(change, ' s')}</u> · <u className={tone(percent).trim()}>{percent === undefined ? 'Percentage unavailable' : signed(percent, '%')}</u>
+        {' · '}{displayMargin(change, percent, 5)}
+      </>}
+    </strong>
+    <p className="overview-note">PR minus main. Sum of the three timed engine batches, not elapsed workflow time or summed model time. Setup, warm-up, builds, rendering and publication are excluded.</p>
+    <div className="overview-wall-matchup">
+      {([['Main', main], ['PR', pr]] as const).map(([label, total]) => <div className="overview-wall-contender" key={label}>
+        <small>{label === 'Main' ? 'Reference' : 'Candidate'}</small><span>{label} · Spark OpenIVM</span><strong>{timing(total?.value)}</strong>
+        {total?.value !== undefined ? <span className="overview-track" aria-hidden="true">
+          <i style={{ width: width(total.value), background: 'var(--blue)' }} />
+          {label === 'PR' && main?.value !== undefined && <span className="overview-wall-reference" style={{ width: width(main.value) }} />}
+        </span> : <p className="overview-note" role="status">{total?.note ?? 'No complete engine timings'}</p>}
+      </div>)}
+    </div>
+    <p className="overview-note">Bars share a zero baseline; dotted outline is main. One measured pass per role, main then PR. Signals require both &gt;15% and &gt;5 s; these display margins are not statistical confidence.</p>
+  </section>;
+}
+
+function MiniHistory({ commits, model, phase, selected, referenceId }: {
+  commits: TrendData['commits']; model: TrendModel; phase: SeriesKey; selected: string; referenceId?: string;
 }) {
   const { phaseLabels } = useLabels();
-  const { cells } = medianRow(commits.map(commit => secondsOf(model.samples.get(commit.id)?.[phase])));
+  const values = commits.map(commit => secondsOf(model.samples.get(commit.id)?.[phase]));
+  const { cells } = referenceId ? referenceRow(values, secondsOf(model.samples.get(referenceId)?.[phase])) : medianRow(values);
+  const referenceLabel = referenceId ? 'main' : 'median';
   const faster = cells.filter(cell => (cell.percent ?? 0) < 0).length;
   const slower = cells.filter(cell => (cell.percent ?? 0) > 0).length;
   const missing = cells.filter(cell => cell.percent === undefined).length;
   return <span className="overview-mini-history">
-    <span className="overview-sr">{phaseLabels[phase]} history: {faster} faster, {slower} slower, {missing} not comparable, versus this model’s phase median.</span>
+    <span className="overview-sr">{phaseLabels[phase]} history: {faster} faster, {slower} slower, {missing} not comparable, versus this model’s {referenceLabel}.</span>
     {commits.map((commit, i) => {
       const { seconds, percent } = cells[i];
       const active = commit.id === selected;
-      const details = `${commit.sha.slice(0, 7)} · ${commitStamp(commit)} · ${phaseLabels[phase]} · ${seconds === undefined ? 'Not measured' : timing(seconds)} · ${percent === undefined ? 'Not comparable' : `${signed(percent, '%')} vs median`}${active ? ' · Selected commit' : ''}`;
+      const details = `${commit.label ? `${commit.label} · ` : ''}${commit.sha.slice(0, 7)} · ${commitStamp(commit)} · ${phaseLabels[phase]} · ${seconds === undefined ? 'Not measured' : timing(seconds)} · ${percent === undefined ? 'Not comparable' : `${signed(percent, '%')} vs ${referenceLabel}`}${active ? ' · Selected commit' : ''}`;
       return <span key={commit.id} aria-hidden="true" className={`overview-mini-commit${tone(percent)}${active ? ' is-current' : ''}${seconds === undefined ? ' is-missing' : ''}`}
         title={details} style={{ '--heat': `${heatStrength(percent, percentHeatCap)}%` } as CSSProperties} />;
     })}
@@ -96,7 +129,8 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
   data: TrendData; selected: string; select: (id: string) => void; machinesByRun: ReadonlyMap<string, MachineBadgeData>;
 }) {
   const { phaseLabels } = useLabels();
-  const phaseOptions = seriesKeys.map(phase => <option key={phase} value={phase}>{phaseLabels[phase]}</option>);
+  const paired = data.comparison;
+  const phaseOptions = (paired ? pairedSeriesKeys : seriesKeys).map(phase => <option key={phase} value={phase}>{phaseLabels[phase]}</option>);
   const [query, setQuery] = useState('');
   const [material, setMaterial] = useState('');
   const [first, setFirst] = useState<SeriesKey>('spark');
@@ -109,6 +143,11 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
   const [activePoint, setActivePoint] = useState<string>();
   const [modelName, setModelName] = useState<string>();
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const inspectPhase = paired && inspect === 'spark' ? 'incremental' : inspect;
+  const firstPhase = paired ? inspectPhase : first, secondPhase = paired ? inspectPhase : second;
+  const firstRun = paired?.main ?? selected, secondRun = paired?.pr ?? selected;
+  const firstLabel = `${paired ? 'Main · ' : ''}${phaseLabels[firstPhase]}`;
+  const secondLabel = `${paired ? 'PR · ' : ''}${phaseLabels[secondPhase]}`;
 
   const current = data.models.filter(model => model.samples.has(selected));
   const materials = [...new Set(current.flatMap(model =>
@@ -117,9 +156,9 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
   const models = current.filter(model => model.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!filterMaterial || Object.values(model.samples.get(selected) ?? {}).some(sample => sample.kind === filterMaterial)))
     .map(model => {
-      const sample = model.samples.get(selected);
-      const a = secondsOf(sample?.[first]), b = secondsOf(sample?.[second]);
-      return { model, a, b, mode: sample?.[second]?.mode, ...durationChange(a, b) };
+      const sample = model.samples.get(secondRun);
+      const a = secondsOf(model.samples.get(firstRun)?.[firstPhase]), b = secondsOf(sample?.[secondPhase]);
+      return { model, a, b, mode: sample?.[secondPhase]?.mode, ...durationChange(a, b) };
     }).sort((a, b) => a.model.name.localeCompare(b.model.name));
   const points = models.filter(item => item.change !== undefined);
   const max = Math.max(.01, ...points.map(item => Math.abs(item.change ?? 0))) * 1.06;
@@ -137,7 +176,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
   useEffect(() => {
     if (chosenName !== undefined) setModelName(name => name ?? chosenName);
   }, [chosenName]);
-  const measurement = chosen?.samples.get(selected)?.[inspect];
+  const measurement = chosen?.samples.get(selected)?.[inspectPhase];
   const pointLabel = ({ model, a, b, change }: typeof models[number]) => `${model.name} · ${timing(a)} → ${timing(b)} · ${signed(change, ' s')}`;
   const focusedIndex = Math.max(0, points.findIndex(item => item.model.id === activePoint));
   const focused = points.find(item => item.model.id === activePoint);
@@ -159,15 +198,15 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
     event.preventDefault();
     event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
   }
-  const seriesCell = (model: TrendModel, value: number | undefined, phase: SeriesKey) => <span>
-    <small>{phaseLabels[phase]}</small>{value === undefined ? model.samples.get(selected)?.[phase]?.status ?? 'Missing' : timing(value)}
-    <MiniHistory commits={data.commits} model={model} phase={phase} selected={selected} />
+  const seriesCell = (model: TrendModel, value: number | undefined, phase: SeriesKey, run: string, label: string) => <span>
+    <small>{label}</small>{value === undefined ? model.samples.get(run)?.[phase]?.status ?? 'Missing' : timing(value)}
+    <MiniHistory commits={data.commits} model={model} phase={phase} selected={selected} referenceId={paired?.main} />
   </span>;
 
   return <section className="overview-models" aria-labelledby="overview-models-title">
     <div className="overview-model-heading">
       <div><h2 id="overview-models-title">Explore models</h2><p className="overview-legend overview-note">
-        <span className="overview-engine-spark">{phaseLabels.spark}</span><span className="overview-engine-ivm">{phaseLabels.incremental}</span>
+        <span className="overview-engine-spark">{paired ? 'Main · reference' : phaseLabels.spark}</span><span className="overview-engine-ivm">{paired ? 'PR · candidate' : phaseLabels.incremental}</span>
       </p></div>
       <label className="field">Find a model<input type="search" placeholder="Search model names" value={query} onInput={event => setQuery(event.currentTarget.value)} /></label>
     </div>
@@ -175,16 +214,18 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
       <option value="">All recorded kinds</option>{materials.map(value => <option key={value}>{value}</option>)}
     </select></label>
     <div className="overview-model-batches">
-      <label className="field">First batch<select value={first} onChange={event => setFirst(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label>
-      <label className="field">Second batch<select value={second} onChange={event => setSecond(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label>
+      {paired ? <label className="field">Compared batch<select value={inspectPhase} onChange={event => setInspect(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label> : <>
+        <label className="field">First batch<select value={first} onChange={event => setFirst(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label>
+        <label className="field">Second batch<select value={second} onChange={event => setSecond(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label>
+      </>}
     </div>
     <div className="panel overview-plot">
       <div className="overview-model-heading">
         <h3>Per-model duration change</h3>
         <button type="button" className="overview-control" aria-pressed={wide} onClick={() => setWide(!wide)}>Widen points</button>
-        <label className="field">Inspect phase<select value={inspect} onChange={event => setInspect(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label>
+        {!paired && <label className="field">Inspect phase<select value={inspect} onChange={event => setInspect(phaseValue(event.currentTarget.value))}>{phaseOptions}</select></label>}
       </div>
-      <p className="overview-note">Second minus first batch in seconds, by model name. Below zero is faster. Focus or hover a point for both times; activate it to inspect the model.</p>
+      <p className="overview-note">{paired ? 'PR minus main in the same batch, matched by exact model ID.' : 'Second minus first batch in seconds, by model name.'} Below zero is faster. Focus or hover a point for both times; activate it to inspect the model.</p>
       {points.length ? <div className="overview-scatter">
         <div className="overview-scatter-axis" aria-hidden="true"><span>{signed(max, ' s')}</span><span>0 s</span><span>{signed(-max, ' s')}</span></div>
         <div className={`overview-points${wide ? ' is-wide' : ''}`} onMouseLeave={() => setActivePoint(undefined)}>
@@ -195,7 +236,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
             onClick={() => choose(item.model)} onKeyDown={event => movePoint(event, index)} />)}
         </div>
       </div> : <p className="overview-note">No paired measurements match these filters.</p>}
-      <p className="overview-note overview-point-tip">{focused ? pointLabel(focused) : `${points.length} paired models · ${phaseLabels[second]} minus ${phaseLabels[first]}`}</p>
+      <p className="overview-note overview-point-tip">{focused ? pointLabel(focused) : `${points.length} paired models · ${secondLabel} minus ${firstLabel}`}</p>
     </div>
     <div className="overview-rank-controls">
       <label className="field">Sort by<select value={sort} onChange={event => setSort(event.currentTarget.value)}><option value="elapsed">Longest elapsed</option><option value="change">Duration change</option><option value="name">Model name</option></select></label>
@@ -203,24 +244,25 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
       <label className="field">Change heatmap<select value={percent ? 'percent' : 'seconds'} onChange={event => setPercent(event.currentTarget.value === 'percent')}><option value="percent">Percent</option><option value="seconds">Seconds</option></select></label>
       <p className="overview-note">{models.length} / {current.length} models</p>
     </div>
-    <p className="overview-note">{phaseLabels[first]} → {phaseLabels[second]}. A negative change means the second run is faster.</p>
-    <p className="overview-note">Mini heatmaps run oldest to newest. Green is faster than the model’s median for that phase, red is slower, and the outline marks the selected commit. Select a row to zoom in.</p>
+    <p className="overview-note">{firstLabel} → {secondLabel}. A negative change means the second run is faster.</p>
+    <p className="overview-note">{paired ? 'Mini heatmaps show main then PR, relative to main. Signals require both >15% and >1 s; all raw differences remain visible.' : 'Mini heatmaps run oldest to newest. Green is faster than the model’s median for that phase, red is slower.'} The outline marks the selected run. Select a row to zoom in.</p>
     <div className="overview-results" aria-label="Model results">{ranked.map(item =>
       <button key={item.model.id} type="button" className="overview-model-row" aria-pressed={chosen === item.model} aria-controls="overview-model-detail" onClick={() => choose(item.model)}>
-        <strong>{item.model.name}<ModelParity evidence={item.model.samples.get(selected)?.incremental ?? item.model.samples.get(selected)?.spark} /></strong>{seriesCell(item.model, item.a, first)}{seriesCell(item.model, item.b, second)}
+        <strong>{item.model.name}<ModelParity evidence={item.model.samples.get(selected)?.incremental ?? item.model.samples.get(selected)?.spark} /></strong>{seriesCell(item.model, item.a, firstPhase, firstRun, firstLabel)}{seriesCell(item.model, item.b, secondPhase, secondRun, secondLabel)}
         <span className={`overview-model-change${tone(item.change)}`} style={{ '--heat': `${heatStrength(magnitude(item), extent)}%` } as CSSProperties}>
           <small>Change</small>{signed(magnitude(item), percent ? '%' : ' s')}
         </span>
-        <span><small>Second batch mode</small>{item.mode ?? 'Not recorded'}</span>
+        <span><small>{paired ? 'Single-pass signal' : 'Second batch mode'}</small>{paired ? displayMargin(item.change, item.percent) : item.mode ?? 'Not recorded'}</span>
       </button>)}</div>
     <div id="overview-model-detail" className="panel overview-detail">
       <h3 ref={detailHeading} tabIndex={-1}>Selected model</h3>
       {chosen ? <>
         <strong><a href={href(`query/${encodeURIComponent(chosen.project)}/${encodeURIComponent(chosen.id)}`, new URLSearchParams(location.hash.split("?")[1]))}>{chosen.name}</a><ModelParity evidence={chosen.samples.get(selected)?.incremental ?? chosen.samples.get(selected)?.spark} /></strong>
-        <p>{phaseLabels[inspect]} · {timing(secondsOf(measurement))}{measurement
+        <p>{phaseLabels[inspectPhase]} · {timing(secondsOf(measurement))}{measurement
           ? [measurement.kind, measurement.status, measurement.mode].filter(Boolean).map(value => ` · ${value}`).join('')
           : ' · Not recorded for this run'}</p>
-        <CommitMatrix model title="Model duration by commit" baseline="Each row’s baseline is this model’s median successful duration for that phase across the displayed commits."
+        <CommitMatrix model title="Model duration by commit" baseline={paired ? 'Each row compares this exact model and batch against main.' : 'Each row’s baseline is this model’s median successful duration for that phase across the displayed commits.'}
+          phases={paired ? pairedSeriesKeys : undefined} referenceId={paired?.main}
           commits={data.commits} selected={selected} select={selectCommit} machinesByRun={machinesByRun}
           batch3={id => chosen.samples.get(id)?.batch3}
           duration={(id, phase) => secondsOf(chosen.samples.get(id)?.[phase])}

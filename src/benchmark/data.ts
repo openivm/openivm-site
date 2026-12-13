@@ -9,10 +9,14 @@ export type Run = Row & { commit_sha: string; committed_at: number; subject: str
 export type Batch = Row & { commit_sha: string; committed_at: number; engine: string; batch: number; duration_s: number | null };
 export interface ByteRange { start: number; end: number }
 export interface Meter { bytes: number; requests: number; size: number; ranges?: ByteRange[] }
+export interface DatasetFilter { since?: number; at?: number; sha?: string; executionId?: string }
 const sections = Object.keys(contract.sections) as Section[];
 const eager: Section[] = ['run', 'engine_batch'];
 const fields = (section: Section) => ({ ...contract.common, ...contract.sections[section] });
 const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
+const optionalFields = (section: Section) => ({ ...contract.optional.common,
+  ...(section === 'run' || section === 'engine_batch' ? contract.optional[section] : {}) });
+export const runIdentity = (row: Row): string => row.execution_id == null ? String(row.commit_sha) : `execution:${row.execution_id}`;
 
 export function epoch(value: unknown): number {
   const n = value instanceof Date ? value.getTime() : typeof value === 'number' || typeof value === 'bigint' ? Number(value) : NaN;
@@ -50,6 +54,12 @@ export function validate(metadata: FileMetaData) {
   }
   if (BigInt([...counts.values()].reduce((sum, n) => sum + n, 0)) !== metadata.num_rows) mismatch('section row counts do not match the footer total.');
   const schema = new Map(metadata.schema.slice(1).map(field => [field.name, field]));
+  const kind = kv.get('ivmbench.kind');
+  if (kind && kind !== 'paired-comparison') mismatch(`unsupported dataset kind ${kind}.`);
+  for (const [name, type] of Object.entries(contract.optional.common)) {
+    if ((kind === 'paired-comparison' || schema.has(name)) && !matches(schema.get(name), type))
+      mismatch(`${name} must be ${type}.`);
+  }
   if (metadata.schema[0].num_children !== schema.size || metadata.schema.length !== schema.size + 1) mismatch('expected a flat table with unique column names.');
   const panels = new Set<Section>();
   const unavailable = new Map<Section, string>();
@@ -61,10 +71,11 @@ export function validate(metadata: FileMetaData) {
     if (invalid) unavailable.set(section, `${invalid[0]} must be ${invalid[1]}`);
     else if (counts.get(section)) panels.add(section);
   }
-  return { version, dataset, generatedAt, retention, workload, counts, panels, unavailable };
+  return { version, dataset, kind, comparisonId: kv.get('ivmbench.comparison_id'),
+    generatedAt, retention, workload, counts, panels, unavailable };
 }
 
-export function planGroups(metadata: FileMetaData, section: Section, filter: { since?: number; at?: number; sha?: string } = {}) {
+export function planGroups(metadata: FileMetaData, section: Section, filter: DatasetFilter = {}) {
   let offset = 0;
   return metadata.row_groups.flatMap(group => {
     const start = offset;
@@ -76,10 +87,13 @@ export function planGroups(metadata: FileMetaData, section: Section, filter: { s
     const [a, b] = bounds('section');
     const [first, last] = bounds('committed_at').map(epoch);
     const [minSha, maxSha] = bounds('commit_sha');
+    const [minExecution, maxExecution] = bounds('execution_id');
     if ((typeof a === 'string' && section < a) || (typeof b === 'string' && section > b)) return [];
     if (filter.since !== undefined && last < filter.since) return [];
     if (filter.at !== undefined && (filter.at < first || filter.at > last)) return [];
     if (filter.sha && ((typeof minSha === 'string' && filter.sha < minSha) || (typeof maxSha === 'string' && filter.sha > maxSha))) return [];
+    if (filter.executionId && ((typeof minExecution === 'string' && filter.executionId < minExecution)
+      || (typeof maxExecution === 'string' && filter.executionId > maxExecution))) return [];
     return [{ start, end: offset }];
   });
 }
@@ -155,14 +169,14 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
   const metadata = await parquetMetadataAsync(file, { initialFetchSize: 64 * 1024 });
   const report = validate(metadata);
   const cached = new Map<string, Promise<Row[]>>();
-  async function read(section: Section, filter: { since?: number; at?: number; sha?: string } = {}, selected?: string[]) {
+  async function read(section: Section, filter: DatasetFilter = {}, selected?: string[]) {
     if (!report.panels.has(section)) return [];
-    const optionalFields = section === 'run' || section === 'engine_batch' ? Object.entries(contract.optional[section]) : [];
-    const optional = new Set(optionalFields.filter(([name, type]) =>
+    const optional = new Set(Object.entries(optionalFields(section)).filter(([name, type]) =>
       matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name));
     const required = fields(section);
     const columns = selected
-      ? [...new Set([...core, ...selected.filter(name => Object.hasOwn(required, name) || optional.has(name))])]
+      ? [...new Set([...core, ...Object.keys(contract.optional.common).filter(name => optional.has(name)),
+        ...selected.filter(name => Object.hasOwn(required, name) || optional.has(name))])]
       : [...Object.keys(required), ...optional];
     const results: Row[] = [];
     const groups = planGroups(metadata, section, filter);
@@ -178,7 +192,14 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
         return pending;
       }));
       for (const row of blocks.flat()) {
-        if (row.section !== section || (filter.sha && row.commit_sha !== filter.sha)) continue;
+        if (row.section !== section || (filter.sha && row.commit_sha !== filter.sha)
+          || (filter.executionId && row.execution_id !== filter.executionId)) continue;
+        if ((row.execution_id != null || report.kind === 'paired-comparison')
+          && (typeof row.execution_id !== 'string' || !row.execution_id.trim()))
+          throw new Error(`Schema mismatch: invalid execution identity in ${section}.`);
+        if ((row.comparison_role != null || report.kind === 'paired-comparison')
+          && row.comparison_role !== 'main' && row.comparison_role !== 'pr')
+          throw new Error(`Schema mismatch: invalid comparison role in ${section}.`);
         const at = epoch(row.committed_at);
         if (!Number.isFinite(at) || typeof row.commit_sha !== 'string' || !/^[0-9a-f]{40,64}$/.test(row.commit_sha)) {
           throw new Error(`Schema mismatch: invalid commit identity in ${section}.`);

@@ -1,7 +1,7 @@
 import { useLabels } from '../labels';
 import type { Family } from '../labels';
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { machineTrendSegments, medianRow, percentHeatCap, saturationNote, secondsOf, seriesKeys, trendPositions } from './metrics.js';
+import { machineTrendSegments, medianRow, percentHeatCap, referenceRow, saturationNote, secondsOf, seriesKeys, trendPositions } from './metrics.js';
 import type { ModelSample, SeriesKey, TrendCommit } from './metrics.js';
 import { CommitHeader, TimingCellButton, signed, timing } from './timing-matrix.js';
 import type { RunRow } from '../data/api.js';
@@ -11,6 +11,7 @@ export const phaseLabels = {
   create: 'Batch 1 · OpenIVM',
   incremental: 'Batch 2 · OpenIVM',
   spark: 'Batch 2 · Without OpenIVM',
+  batch3: 'Batch 3 · OpenIVM',
 } satisfies Record<SeriesKey, string>;
 
 export type MachineBadgeData = { number: number; color: string };
@@ -38,20 +39,22 @@ type MatrixPhase = SeriesKey | 'batch3';
 const modelPhases = ['create', 'incremental', 'batch3', 'spark'] as const;
 type DurationGuide = { column: number; left: number; top: number; width: number; height: number; paths: string[] };
 
-export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, model = false, byMachine = false, embedded = false }: {
+export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, phases: phaseOverride, referenceId, model = false, byMachine = false, embedded = false }: {
   state?: (id: string, phase: SeriesKey) => string;
   title: string; baseline: string; commits: TrendCommit[]; selected?: string;
   select: (id: string) => void; duration: (id: string, phase: SeriesKey) => number | undefined; notice?: string; runLinks?: ReadonlyMap<string, { href: string; runner: string; host: string; parity?: RunRow['parity_status'] }>; model?: boolean;
   machinesByRun: ReadonlyMap<string, MachineBadgeData>;
   batch3?: (id: string) => ModelSample | undefined;
+  phases?: readonly SeriesKey[]; referenceId?: string;
   byMachine?: boolean; embedded?: boolean;
 }) {
   const { phaseLabels: labels, key: family, family: familyName } = useLabels();
   const phaseLabels = { ...labels, batch3: `${familyName} OpenIVM · Batch 3` };
   const showDurationBars = model || embedded;
-  const phases: readonly MatrixPhase[] = model ? modelPhases : seriesKeys;
-  const duration = (id: string, phase: MatrixPhase) => phase === 'batch3' ? secondsOf(batch3?.(id)) : phaseDuration(id, phase);
-  const state = (id: string, phase: MatrixPhase) => phase === 'batch3' ? batch3?.(id)?.status ?? 'missing' : phaseState?.(id, phase);
+  const phases: readonly MatrixPhase[] = phaseOverride ?? (model ? modelPhases : seriesKeys);
+  const referenceLabel = referenceId ? 'main' : 'median';
+  const duration = (id: string, phase: MatrixPhase) => phase === 'batch3' && batch3 ? secondsOf(batch3(id)) : phaseDuration(id, phase);
+  const state = (id: string, phase: MatrixPhase) => phase === 'batch3' && batch3 ? batch3(id)?.status ?? 'missing' : phaseState?.(id, phase);
   const [percent, setPercent] = useState(false);
   const [hoveredColumn, setHoveredColumn] = useState<number>();
   const [focusedColumn, setFocusedColumn] = useState<number>();
@@ -97,12 +100,13 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
     const observer = new ResizeObserver(measure);
     observer.observe(node); observer.observe(viewport);
     return () => observer.disconnect();
-  }, [showDurationBars, commits, selected, phaseDuration, batch3, percent]);
+  }, [showDurationBars, commits, selected, phaseDuration, batch3, phaseOverride, percent]);
 
   const machineNumbers = commits.map(commit => machinesByRun.get(commit.id)?.number);
   const machineColors = new Map([...machinesByRun.values()].map(({ number, color }) => [number, color]));
   const rows = phases.map(phase => {
-    const row = medianRow(commits.map(commit => duration(commit.id, phase)));
+    const values = commits.map(commit => duration(commit.id, phase));
+    const row = referenceId ? referenceRow(values, duration(referenceId, phase)) : medianRow(values);
     const positions = trendPositions(row.cells.map(cell => cell.seconds), 5, 23);
     return { phase, ...row, positions, segments: byMachine ? machineTrendSegments(positions, machineNumbers) : undefined };
   });
@@ -121,7 +125,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
         <legend className="overview-sr">{model ? 'Model heatmap value and color' : 'Heatmap value and color'}</legend>
         {[false, true].map(mode => <label key={String(mode)}>
           <input type="radio" name={`${id}-mode`} checked={percent === mode} onChange={() => setPercent(mode)} />
-          <span>{mode ? '% vs median' : 'Duration (s)'}</span>
+          <span>{mode ? `% vs ${referenceLabel}` : 'Duration (s)'}</span>
         </label>)}
       </fieldset>
     </div>
@@ -147,7 +151,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
         <tbody>{rows.map(({ phase, reference, cells, positions, segments }) => <tr key={phase}>
           <th scope="row"><span className="overview-phase-label">
             <EngineBadge family={family} openivm={phase !== 'spark'} />
-            <span>{phaseLabels[phase]}<small>Median: {reference === undefined ? 'Not measured' : timing(reference)}</small></span>
+            <span>{phaseLabels[phase]}<small>{referenceId ? 'Main' : 'Median'}: {reference === undefined ? 'Not measured' : timing(reference)}</small></span>
           </span></th>
           {cells.map((cell, index) => {
             const commit = commits[index];
@@ -155,7 +159,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
             const value = score(cell);
             const y = positions[index];
             const machine = machinesByRun.get(commit.id);
-            const label = `${phaseLabels[phase]} · ${commit.sha.slice(0, 7)}${machine ? ` · Machine ${machine.number}` : ''} · ${cell.seconds === undefined ? (state?.(commit.id, phase) ?? 'Missing') : timing(cell.seconds)} · ${cell.percent === undefined ? '% not comparable' : `${signed(cell.percent, '%')} vs median`} · ${cell.change === undefined ? 'seconds difference not comparable' : `${signed(cell.change, ' s')} vs median`}`;
+            const label = `${phaseLabels[phase]} · ${commit.label ? `${commit.label} · ` : ''}${commit.sha.slice(0, 7)}${machine ? ` · Machine ${machine.number}` : ''} · ${cell.seconds === undefined ? (state?.(commit.id, phase) ?? 'Missing') : timing(cell.seconds)} · ${cell.percent === undefined ? '% not comparable' : `${signed(cell.percent, '%')} vs ${referenceLabel}`} · ${cell.change === undefined ? 'seconds difference not comparable' : `${signed(cell.change, ' s')} vs ${referenceLabel}`}`;
             return <td key={commit.id} className={active ? 'is-selected' : undefined}
               data-duration-highlight={showDurationBars && highlightedColumn === index ? '' : undefined}>
               <TimingCellButton change={value} extent={extent} selected={active} details={label} failed={state?.(commit.id, phase) === 'failed'}
@@ -197,9 +201,9 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
       {byMachine ? <span>Lines: duration by runner, shared scale per phase</span>
         : <span className="overview-trend-key">Line: duration by run, scaled per phase</span>}
       {machinesByRun.size > 0 && <span>Numbers match the Runner filter</span>}
-      <span>Color: {percent ? '% difference' : 'Seconds difference'} from row median</span>
+      <span>Color: {percent ? '% difference' : 'Seconds difference'} from {referenceId ? 'main' : 'row median'}</span>
       <span className="timing-key faster">Faster{extent ? ` (${signed(-extent, unit)})` : ''}</span>
-      <span className="timing-key">At median</span>
+      <span className="timing-key">{referenceId ? 'Same as main' : 'At median'}</span>
       <span className="timing-key slower">Slower{extent ? ` (${signed(extent, unit)})` : ''}</span>
       <span>— No comparable value</span>
       {percent && <span>{saturationNote}</span>}

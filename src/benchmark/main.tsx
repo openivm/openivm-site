@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { openDataset } from './data.ts';
 import type { Batch, Dataset, Meter, Run } from './data.ts';
+import type { SourceKindHandler } from './render-state';
 import { batchHistory, DAY, date, engineInfo, succeeded } from './metrics.ts';
 import { Commits, Engines } from './details.tsx';
 import { BatchOverview } from './batch-overview.tsx';
@@ -78,7 +79,9 @@ function usePageHistory(onLocation: () => void) {
 const dateKey = (time: number) => new Date(time).toISOString().slice(0, 10);
 const stamp = (time: number) => `${date(time)}, ${new Date(time).toISOString().slice(11, 16)} UTC`;
 
-export default function App({ customSource, chooseSource }: { customSource?: string | File; chooseSource: (source?: string | File) => void }) {
+export default function App({ customSource, chooseSource, onSourceKind }: {
+  customSource?: string | File; chooseSource: (source?: string | File) => void; onSourceKind?: SourceKindHandler;
+}) {
   const [{ page, filters: routeFilters }, setRoute] = useState(route);
   const [storedDataset, setDataset] = useState<Dataset>();
   const [storedRuns, setRuns] = useState<Run[]>([]);
@@ -96,6 +99,7 @@ export default function App({ customSource, chooseSource }: { customSource?: str
   const [started, setStarted] = useState<typeof request>();
   const current = started === request;
   const dataset = current ? storedDataset : undefined;
+  useEffect(() => { if (dataset) onSourceKind?.(customSource, dataset.report.kind); }, [dataset, customSource, onSourceKind]);
   const runs = current ? storedRuns : [];
   const batches = current ? storedBatches : [];
   const meter = current ? storedMeter : { bytes: 0, requests: 0, size: 0 };

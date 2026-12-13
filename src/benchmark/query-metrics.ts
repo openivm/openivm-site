@@ -1,4 +1,5 @@
 import type { Row, Run } from './data.ts';
+import { runIdentity } from './data.ts';
 import { median } from './metrics.ts';
 
 export type MeasurementState = 'ok' | 'missing' | 'failed' | 'skipped' | 'not_run' | 'ambiguous' | 'unavailable';
@@ -17,32 +18,37 @@ interface Historical {
   delta?: number;
   percent?: number;
 }
-const key = (sha: string, engine: string, batch: number, model = '') => JSON.stringify([sha, engine, batch, model]);
+const key = (identity: string, engine: string, batch: number, model = '') => JSON.stringify([identity, engine, batch, model]);
 export const sameWorkload = (a: Run, b: Run) => a.workload === b.workload && a.scale_factor === b.scale_factor;
 
 export function timingIndex(rows: Row[], runs: Run[], kind: 'model' | 'batch') {
   const identities = new Map<string, Row[]>();
-  const commits = new Map<string, Run[]>();
-  for (const run of runs) commits.set(run.commit_sha, [...(commits.get(run.commit_sha) ?? []), run]);
+  const runsByIdentity = new Map<string, Run[]>();
+  for (const run of runs) {
+    const id = runIdentity(run);
+    runsByIdentity.set(id, [...(runsByIdentity.get(id) ?? []), run]);
+  }
   for (const row of rows) {
     if (typeof row.engine !== 'string' || typeof row.batch !== 'number'
       || (kind === 'model' && (typeof row.model_id !== 'string' || !row.model_id))) continue;
-    const id = key(String(row.commit_sha), row.engine, row.batch, kind === 'model' ? String(row.model_id) : '');
+    const id = key(runIdentity(row), row.engine, row.batch, kind === 'model' ? String(row.model_id) : '');
     identities.set(id, [...(identities.get(id) ?? []), row]);
   }
-  return { identities, commits, kind };
+  return { identities, runsByIdentity, kind };
 }
 
 export function measurement(index: TimingIndex, run: Run, engine: string, batch: number, model = ''): Measurement {
   if (!engine) return { state: 'missing', note: 'No reference engine selected' };
-  const identities = index.commits.get(run.commit_sha) ?? [];
+  const identities = index.runsByIdentity.get(runIdentity(run)) ?? [];
   if (identities.length !== 1) return { state: 'ambiguous', note: 'Multiple or unknown run identities; attempts cannot be paired' };
   if (!sameWorkload(identities[0], run)) return { state: 'missing', note: 'Different workload or scale' };
-  const rows = index.identities.get(key(run.commit_sha, engine, batch, model)) ?? [];
+  const rows = index.identities.get(key(runIdentity(run), engine, batch, model)) ?? [];
   if (rows.length > 1) return { state: 'ambiguous', note: `${rows.length} measurements share this identity; no timing selected` };
   const row = rows[0];
   if (!row) return { state: 'missing', note: 'No published measurement' };
-  if (row.committed_at !== run.committed_at) return { state: 'ambiguous', note: 'Measurement and run timestamps disagree' };
+  if (row.committed_at !== run.committed_at || row.commit_sha !== run.commit_sha
+    || (row.comparison_role != null && row.comparison_role !== run.comparison_role))
+    return { state: 'ambiguous', note: 'Measurement and run commit, timestamp or role disagree' };
   const status = String(row.status ?? 'unknown');
   const success = index.kind === 'model' ? status === 'success' : status === 'succeeded' || status === 'success';
   if (!success) {
@@ -62,10 +68,10 @@ export function difference(candidate: Measurement, reference: Measurement) {
 }
 
 export function pairModels(index: TimingIndex, rows: Row[], runs: Run[], run: Run, reference: string, candidate: string, batch: number) {
-  const commits = new Set(runs.filter(r => sameWorkload(r, run)).map(r => r.commit_sha));
+  const identities = new Set(runs.filter(r => sameWorkload(r, run)).map(runIdentity));
   const catalog = new Map<string, Row>();
   for (const row of rows) {
-    if (commits.has(String(row.commit_sha)) && row.batch === batch && (row.engine === reference || row.engine === candidate)
+    if (identities.has(runIdentity(row)) && row.batch === batch && (row.engine === reference || row.engine === candidate)
       && typeof row.model_id === 'string' && row.model_id) catalog.set(row.model_id, row);
   }
   return [...catalog].map(([id, descriptor]) => {

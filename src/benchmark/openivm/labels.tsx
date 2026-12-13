@@ -11,6 +11,7 @@ export function useLabels() {
     create: `${family} OpenIVM · Batch 1`,
     incremental: `${family} OpenIVM · Batch 2`,
     spark: `${family} · Batch 2`,
+    batch3: `${family} OpenIVM · Batch 3`,
   };
   return { family, key, seriesLabels, phaseLabels: seriesLabels };
 }

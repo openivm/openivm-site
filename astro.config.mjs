@@ -3,11 +3,12 @@ import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import preact from '@astrojs/preact';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const fixtures = new Map(
-  ['_server.parquet', 'one-commit.parquet', 'incompatible.parquet', 'sf100-failures.parquet'].map(name =>
+  ['_server.parquet', 'one-commit.parquet', 'incompatible.parquet', 'sf100-failures.parquet', 'paired.parquet', 'paired-same-sha.parquet'].map(name =>
     [`/data/${name}`, fileURLToPath(new URL(`./.benchmark-fixtures/${name}`, import.meta.url))]),
 );
 
@@ -58,5 +59,9 @@ export default defineConfig({
   site: 'https://openivm.org',
   output: 'static',
   integrations: [sitemap(), preact()],
-  vite: { plugins: [fixtureRanges()] },
+  vite: {
+    plugins: [fixtureRanges()],
+    define: { 'import.meta.env.PUBLIC_SITE_COMMIT': JSON.stringify(execFileSync('git', ['rev-parse', 'HEAD'],
+      { cwd: fileURLToPath(new URL('.', import.meta.url)), encoding: 'utf8' }).trim()) },
+  },
 });
