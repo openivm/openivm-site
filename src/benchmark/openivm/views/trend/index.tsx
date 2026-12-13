@@ -161,8 +161,10 @@ export function QueryView({ project, model, ...scope }: TrendScope & { project: 
         <tbody>{[...commits].reverse().map(commit => {
           const point = query.samples.get(commit.id);
           const b2 = point?.incremental;
+          const params = new URLSearchParams(scope.params);
+          if (comparison) params.set('role', commit.id === comparison.main ? 'main' : 'pr');
           return <tr key={commit.id} className={commit.source === 'local' ? 'is-local' : undefined}>
-            <th scope="row"><a href={href(commitPath(commit), scope.params)}>{commitLabel(commit)}</a></th>
+            <th scope="row"><a href={href(commitPath(commit), params)}>{commitLabel(commit)}</a></th>
             <td>{statusTime(point?.create)}</td><td>{statusTime(b2)}<ModelParity evidence={b2} /></td><td>{statusTime(point?.[comparison ? 'batch3' : 'spark'])}<ModelParity evidence={point?.[comparison ? 'batch3' : 'spark']} /></td><td>{actualMode(b2)}</td>
             <td>{b2?.rows == null ? '—' : exact.format(b2.rows)}</td><td>{b2?.bytes == null ? '—' : exact.format(b2.bytes)}</td>
           </tr>;

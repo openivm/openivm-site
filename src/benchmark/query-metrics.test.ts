@@ -6,6 +6,7 @@ import { toSnapshot } from './openivm/data/api.ts';
 import { durationChange, modelCells } from './openivm/heatmap/metrics.ts';
 import { runIdentity } from './data.ts';
 import { displayMargin, engineTotal, pairedComparison } from './comparison.ts';
+import { commitPath } from './openivm/app/routes.ts';
 
 const run = (id: string, time = 1, other: Partial<Run> = {}): Run => ({
   commit_sha: id, committed_at: time, subject: '', branch: 'main', workload: 'tpc-di', scale_factor: 10, runner: 'runner-a', ...other,
@@ -183,6 +184,7 @@ test('paired same-SHA executions retain separate batches, exact model IDs and th
   assert.deepEqual(snapshot.commits.map(commit => [commit.id, commit.sha, commit.label]), [
     [runIdentity(main), main.commit_sha, 'Main'], [runIdentity(pr), pr.commit_sha, 'PR'],
   ]);
+  assert.deepEqual(snapshot.commits.map(commitPath), ['commit/execution%3A42.2.main', 'commit/execution%3A42.2.pr']);
   assert.deepEqual([...snapshot.totals.values()].map(total => total.value), [60, 63]);
   const decimalBatches = batches.filter(batch => batch.execution_id === main.execution_id)
     .map((batch, i) => ({ ...batch, duration_s: [.1, .2, .3][i] }));
