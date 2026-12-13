@@ -376,16 +376,16 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
         aria-activedescendant={activeCell ? `${name}-cell` : undefined} onKeyDown={navigate}
         onFocus={event => { if (event.target === event.currentTarget) { setFocused(true); setActive(previous => ({ row: Math.max(previous.row, firstRow), col: Math.max(previous.col, firstCol) })); } }} onBlur={() => setFocused(false)} onScroll={() => setHover(undefined)}>
         {activeCell && <div className="trend-sr" role="row" aria-rowindex={cursor.row + 1}><span id={`${name}-cell`} role="gridcell" aria-colindex={cursor.col + 1}>{cellLabel(grid[cursor.row], domain[cursor.col], activeCell, baselineFor(domain[cursor.col]), series)}</span></div>}
-        <div className="heat-board" style={{ width: labelWidth + domain.length * colWidth }}>
-          <div className="heat-head" style={{ height: headHeight }}>
-            <div className="heat-corner" style={{ width: labelWidth }}><strong>Models</strong><small>Header: total model seconds</small></div>
+        <div className="heat-board" style={{ width: `${labelWidth + domain.length * colWidth}px` }}>
+          <div className="heat-head" style={{ height: `${headHeight}px` }}>
+            <div className="heat-corner" style={{ width: `${labelWidth}px` }}><strong>Models</strong><small>Header: total model seconds</small></div>
             {domain.map((commit, i) => {
               const value = totals[i], previous = totals[i - 1], next = totals[i + 1];
               const machines = machinesByCommit.get(commit.id);
               const parity = parityByCommit.get(commit.id);
-              return <div key={commit.id} className={`heat-commit${commit.source === 'local' ? ' is-local' : ''}`} style={{ width: colWidth }}
+              return <div key={commit.id} className={`heat-commit${commit.source === 'local' ? ' is-local' : ''}`} style={{ width: `${colWidth}px` }}
                 title={`${commitLabel(commit)} · ${time(value)} summed model time${machines ? ` · Runners: ${machines.map(({ number }) => number).join(', ')}` : ''}`}>
-                <svg viewBox={`0 0 ${colWidth} 23`} aria-hidden="true">
+                <svg width={colWidth} height="23" viewBox={`0 0 ${colWidth} 23`} aria-hidden="true">
                   {value !== undefined && <>
                     {previous !== undefined && <line x1="0" y1={(y(previous) + y(value)) / 2} x2={colWidth / 2} y2={y(value)} />}
                     {next !== undefined && <line x1={colWidth / 2} y1={y(value)} x2={colWidth} y2={(y(value) + y(next)) / 2} />}
@@ -397,19 +397,19 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
               </div>;
             })}
           </div>
-          <div className="heat-labels" style={{ width: labelWidth }}>
-            {grid.map((row, i) => <div key={JSON.stringify([row.project, row.model?.id])} className={`heat-label${row.model ? '' : ' is-summary'}`} style={{ height: rowHeight }}>
+          <div className="heat-labels" style={{ width: `${labelWidth}px` }}>
+            {grid.map((row, i) => <div key={JSON.stringify([row.project, row.model?.id])} className={`heat-label${row.model ? '' : ' is-summary'}`} style={{ height: `${rowHeight}px` }}>
               {row.model ? <span title={row.model.name}>{row.model.name}</span> : <button type="button" title={row.project} aria-expanded={!collapsed.has(row.project)} onClick={() => toggle(row.project)}><span aria-hidden="true">{collapsed.has(row.project) ? '▸' : '▾'}</span><strong>{row.project}</strong><small>{row.count}</small></button>}
               <span className="trend-sr">Row {i + 1}</span>
             </div>)}
           </div>
-          {visibleCols > 0 && visibleRows > 0 && <canvas ref={canvas} aria-hidden="true" style={{ left: labelWidth + firstCol * colWidth, top: headHeight + firstRow * rowHeight, width: visibleCols * colWidth, height: visibleRows * rowHeight }}
+          {visibleCols > 0 && visibleRows > 0 && <canvas ref={canvas} aria-hidden="true" style={{ left: `${labelWidth + firstCol * colWidth}px`, top: `${headHeight + firstRow * rowHeight}px`, width: `${visibleCols * colWidth}px`, height: `${visibleRows * rowHeight}px` }}
             onMouseMove={event => { const index = pointer(event); setHover(index && { ...index, x: event.clientX, y: event.clientY }); }} onMouseLeave={() => setHover(undefined)}
             onClick={event => { const index = pointer(event); if (!index) return; scroll.current?.focus({ preventScroll: true }); setActive(index); setHover(undefined); select(index); }} />}
         </div>
       </div>
       <footer className="heat-footer"><span id={`${name}-keys`}>Arrow keys to explore · Enter for details</span></footer>
-      {hover && hoverCell && !detail && <div className="heat-tooltip" aria-hidden="true" style={{ left: Math.max(8, Math.min(hover.x + 14, window.innerWidth - 276)), top: Math.max(8, Math.min(hover.y + 16, window.innerHeight - 140)) }}>{cellLabel(grid[hover.row], domain[hover.col], hoverCell, baselineFor(domain[hover.col]), series)}</div>}
+      {hover && hoverCell && !detail && <div className="heat-tooltip" aria-hidden="true" style={{ left: `${Math.max(8, Math.min(hover.x + 14, window.innerWidth - 276))}px`, top: `${Math.max(8, Math.min(hover.y + 16, window.innerHeight - 140))}px` }}>{cellLabel(grid[hover.row], domain[hover.col], hoverCell, baselineFor(domain[hover.col]), series)}</div>}
     </> : <p className="trend-empty">No model history recorded at SF{sf}{project ? ` for ${project}` : ''}{params?.has('machine') ? ' on this machine' : ''}.</p>}
     {detail && <dialog ref={dialog} className="trend-drawer" aria-labelledby={`${name}-detail`} onClose={() => setDetail(undefined)} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="trend-drawer-content"><div className="trend-head"><p className="trend-kicker">COMMIT DETAIL</p><button type="button" onClick={() => dialog.current?.close()} aria-label="Close detail">Close</button></div>

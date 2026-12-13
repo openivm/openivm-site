@@ -207,7 +207,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .engine-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: none; vertical-align: middle; border: 1px solid var(--border); border-radius: 50%; background: var(--soft); }
 .engine-icon.is-openivm { border-radius: 6px; border-color: var(--accent); }
 .engine-icon img, .engine-icon svg { width: 18px; height: 18px; display: block; }
-.engine-icon img { filter: brightness(0) invert(1); }
+.engine-icon img { object-fit: contain; filter: brightness(0) invert(1); }
 .engine-icon.materialize-emulator img { transform:scale(1.3); }
 .engine-icon.feldera img { transform:scale(1.15); }
 .engine-icon.brand-color img { filter: none; }
@@ -232,6 +232,11 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .fleet-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .fleet-heading + .bar-track { margin-top: 4px; }
 .fleet-spark { display: block; width: 100%; height: 25px; }
+.fleet-history { position: relative; }
+.fleet-marker { position: absolute; transform: translate(-50%, -50%); pointer-events: none; display: flex; }
+.fleet-marker .engine-icon { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--engine); background: #171025; }
+.fleet-marker .engine-icon img { width: 12px; height: 12px; transform: none; }
+.fleet-marker .engine-icon-openivm { top: -3px; right: -3px; width: 8px; height: 8px; font-size: 8px; }
 .fleet-batches { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; padding: 7px 0; border-top: 1px solid var(--hair); margin-top: 5px; }
 .fleet-batches > div { display: grid; grid-template-columns: auto 1fr; gap: 4px; align-items: center; font-size: 10px; color: var(--muted); }
 .fleet-batches .bar-track i { background: var(--engine); }

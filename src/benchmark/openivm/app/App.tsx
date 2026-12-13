@@ -119,8 +119,8 @@ export default function App({ active, customSource }: { active: boolean; customS
           {projects.map(name => <option key={name}>{name}</option>)}{!projects.length && !project && <option value="">No workload at this scale</option>}
         </select></label>
         <fieldset><legend>Engine family</legend><div class="segmented">
-          <button aria-pressed={family === 'spark'} onClick={() => update('family', '')}>Spark + OpenIVM</button>
-          <button aria-pressed={family === 'duckdb'} onClick={() => update('family', 'duckdb')}>DuckDB + OpenIVM</button>
+          <button aria-label="Spark with OpenIVM" aria-pressed={family === 'spark'} onClick={() => update('family', '')}><img class="family-icon" src="/icons/apachespark.svg" alt="" />Spark</button>
+          <button aria-label="DuckDB with OpenIVM" aria-pressed={family === 'duckdb'} onClick={() => update('family', 'duckdb')}><img class="family-icon" src="/icons/duckdb.svg" alt="" />DuckDB</button>
         </div></fieldset>
         <label class="field">Run window<select aria-label="Run window" value={windowValue} onChange={event => update('window', event.currentTarget.value)}>{['10', '30', '90', 'all'].map(value => <option key={value} value={value}>{value === 'all' ? 'All runs' : `Last ${value}`}</option>)}</select></label>
         {!!runners.length && <fieldset><legend>Runner <span title="Published runner names; machine specifications and hardware equivalence are not available.">(recorded)</span></legend><div class="segmented heat-machines">
