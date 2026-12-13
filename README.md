@@ -62,7 +62,9 @@ published engine coverage varies by scale.
   Bars retain that seconds scale in percent mode; cell heat colors still compare against the row median.
   Values are recorded model `execution_time_s`, not engine-batch wall times. Zero has zero width;
   missing, failed or ambiguous samples have no bar and retain their state in the cell and tooltip.
-  The top engine-batch matrix retains its original three rows without duration bars.
+  Faint dotted guides join adjacent valid bar tips within each commit, breaking at unavailable samples.
+  The top engine-batch matrix uses the same bars and guides across its original three rows, but its own
+  separate scale measures recorded batch wall times. Date/time headers are unchanged.
 
 OpenIVM Engines uses `sf=100` in its hash for SF100, `family=duckdb` for DuckDB, and
 `window=10|30|90|all` for the visible history. Runner, project, search and selected commit are also
