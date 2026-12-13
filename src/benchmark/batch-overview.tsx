@@ -4,6 +4,7 @@ import { batchScaleMax, date, engineInfo, seconds } from './metrics.ts';
 import type { batchHistory } from './metrics.ts';
 import { versions } from './details.tsx';
 import { EngineIcon, EngineMarker } from './engine-icon.tsx';
+import { AlignedHeatmap, commitX, plotEdges } from './aligned-heatmap.tsx';
 
 type History = ReturnType<typeof batchHistory>;
 const short = (run: Run) => run.commit_sha.slice(0, 7);
@@ -26,6 +27,7 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
   const [lead, setLead] = useState<string>();
   const [pinned, setPinned] = useState<string[]>([]);
   const [zoom, setZoom] = useState(false);
+  const [combined, setCombined] = useState(true);
   useEffect(() => {
     if (!pinned.length) setZoom(false);
   }, [pinned.length]);
@@ -44,9 +46,10 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
   const index = active?.index ?? selected;
   const run = domain[index];
   const versionMap = run ? versions(run) : undefined;
-  const left = 60, right = 60, top = 14, bottom = 134;
+  const { left, right } = plotEdges;
+  const top = 14, bottom = 134;
   const plotWidth = Math.max(1, width - left - right);
-  const x = (i: number) => left + plotWidth * (domain.length === 1 ? .5 : i / Math.max(1, domain.length - 1));
+  const x = (i: number) => commitX(width, domain.length, i);
   const maxTicks = Math.max(2, Math.floor(plotWidth / 106));
   const tickCount = Math.min(maxTicks, domain.length);
   const ticks = Array.from({ length: tickCount }, (_, i) => Math.round(i * (domain.length - 1) / Math.max(1, tickCount - 1)));
@@ -143,11 +146,12 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
               const start = i ? (x(i - 1) + x(i)) / 2 : left - 12;
               const end = i === domain.length - 1 ? width - right + 12 : (x(i) + x(i + 1)) / 2;
               return <button key={r.commit_sha} type="button" class="batch-target" style={{ left: `${start - left + 12}px`, width: `${end - start}px` }}
+                data-commit={r.commit_sha} data-batch={batch} data-x={x(i)}
                 aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}${failures[i] ? ` · ${failures[i]} failed` : ''}`}
                 aria-describedby={inspected && i === index ? `batch-tooltip-${batch}` : undefined}
                 aria-pressed={selected === i && chosenBatch === batch}
                 onMouseEnter={() => setHover({ index: i, batch })} onFocus={() => setFocus({ index: i, batch })}
-                onBlur={() => setFocus(undefined)} onClick={() => select(r.commit_sha, batch)}
+                onBlur={() => setFocus(undefined)} onClick={() => { setCombined(false); select(r.commit_sha, batch); }}
                 onKeyDown={e => {
                   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
                   e.preventDefault();
@@ -168,5 +172,6 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
         </div>
       </section>;
     })}
+    <AlignedHeatmap history={history} width={width} batch={chosenBatch} combined={combined} setCombined={setCombined} selected={chosen} select={select} ticks={ticks} />
   </div>;
 }

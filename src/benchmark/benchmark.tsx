@@ -1,0 +1,66 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import AllEngines, { Icon } from './main';
+import OpenIVM from './openivm/app/App';
+import { benchmarkHref, benchmarkRoute } from './benchmark-routing';
+import './benchmark.css';
+
+export default function Benchmark() {
+  const read = () => benchmarkRoute(location.pathname, location.hash);
+  const [route, setRoute] = useState(read);
+  const [source, setSource] = useState<string | File | undefined>(() => new URLSearchParams(location.search).get('data') ?? undefined);
+  const search = useRef(location.search);
+  const [visited, setVisited] = useState({ all: route.area !== 'openivm', openivm: route.area === 'openivm' });
+  const selected = route.area === 'data' ? route.params.get('view') === 'openivm' ? 'openivm' : 'all' : route.area;
+  const remembered = useRef({ all: '#all/overview', openivm: '#openivm/overview' });
+  if (route.area !== 'data') remembered.current[route.area] = route.hash;
+  useEffect(() => {
+    const sync = () => {
+      const next = read();
+      if (location.pathname !== '/benchmark/' || location.hash !== next.hash)
+        history.replaceState(history.state, '', `/benchmark/${location.search}${next.hash}`);
+      if (search.current !== location.search) {
+        search.current = location.search;
+        setSource(new URLSearchParams(location.search).get('data') ?? undefined);
+      }
+      setRoute(next);
+      setVisited(value => ({ ...value, [next.area === 'data' ? 'all' : next.area]: true }));
+    };
+    sync();
+    window.addEventListener('hashchange', sync); window.addEventListener('popstate', sync);
+    return () => { window.removeEventListener('hashchange', sync); window.removeEventListener('popstate', sync); };
+  }, []);
+  function chooseSource(next?: string | File) {
+    const url = new URL(location.href);
+    if (typeof next === 'string') url.searchParams.set('data', next); else url.searchParams.delete('data');
+    search.current = url.search;
+    if (url.href !== location.href) history.pushState(null, '', url);
+    setSource(next);
+    window.dispatchEvent(new Event('hashchange'));
+  }
+  const switchTo = (area: 'all' | 'openivm') => {
+    const saved = benchmarkRoute('/benchmark/', remembered.current[area]);
+    return benchmarkHref(area, saved.page, saved.params, route.scale);
+  };
+  const tabs = selected === 'all' ? ['Overview', 'Engines', 'Commits'] : ['Overview', 'Query heatmap'];
+  const tabParams = route.area === 'data' ? benchmarkRoute('/benchmark/', remembered.current[selected]).params : route.params;
+  return <div class="benchmark-shell">
+    <aside class="rail engine-switch" aria-label="Engine views">
+      <nav aria-label="Engine view"><span class="engine-switch-label">Engines:</span>
+        <a href={switchTo('all')} class={selected === 'all' ? 'active' : ''} aria-current={selected === 'all' ? 'true' : undefined}>All</a>
+        <a href={switchTo('openivm')} class={selected === 'openivm' ? 'active' : ''} aria-current={selected === 'openivm' ? 'true' : undefined}>OpenIVM</a>
+      </nav>
+      <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', new URLSearchParams({ view: selected }), route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h10l4 4v16H5V2Zm10 0v5h4M8 10v9m4-9v9m4-9v9M8 13h8M8 16h8" /></svg>Data
+      </a>
+    </aside>
+    <aside class="rail benchmark-tabs" aria-label="Benchmark navigation"><nav>
+      {tabs.map(name => {
+        const page = name === 'Query heatmap' ? 'heatmap' : name.toLowerCase();
+        const active = route.area !== 'data' && (route.page === page || selected === 'openivm' && page === 'heatmap' && /^(query|project)\//.test(route.page));
+        return <a key={name} href={benchmarkHref(selected, page, tabParams, route.scale)} class={active ? 'active' : ''} aria-current={active ? 'page' : undefined}><Icon name={name === 'Query heatmap' ? 'Overview' : name as 'Overview' | 'Engines' | 'Commits'} size={19} />{name}</a>;
+      })}
+    </nav></aside>
+    {(visited.all || route.area !== 'openivm') && <div hidden={route.area === 'openivm'}><AllEngines customSource={source} chooseSource={chooseSource} /></div>}
+    {(visited.openivm || route.area === 'openivm') && <OpenIVM active={route.area === 'openivm'} customSource={source} />}
+  </div>;
+}

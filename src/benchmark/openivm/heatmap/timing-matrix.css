@@ -1,0 +1,30 @@
+.openivm-benchmark {
+.timing-cell, .timing-commit {
+  display: block; width: 92px; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px;
+  color: var(--ink); font-size: .83rem; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.timing-commit { background: transparent; }
+.timing-commit time, .timing-commit small { display: block; color: var(--muted); font-size: .73rem; }
+.timing-commit code { display: block; margin-top: 3px; }
+.timing-cell {
+  height: 32px; font-weight: 650;
+  background: color-mix(in srgb, var(--signal, var(--field)) var(--heat), var(--field));
+}
+.timing-cell.faster { --signal: var(--fast); color: var(--ink); }
+.timing-cell.slower { --signal: var(--slow); color: var(--ink); }
+.timing-cell.timing-failed, .heat-key .timing-failed {
+  background: repeating-linear-gradient(135deg, var(--field) 0 4px, var(--line) 4px 5px);
+}
+.timing-cell:hover, .timing-commit:hover { border-color: var(--muted); }
+.timing-cell:focus-visible, .timing-commit:focus-visible { outline-offset: -3px; }
+.timing-local { border-inline: 1px dashed var(--trend-local, #7751a7); }
+.timing-cell[data-selected=true], .timing-commit[aria-pressed=true] { border-inline-color: var(--blue); }
+.timing-commit[aria-pressed=true] { border-top-color: var(--blue); background: var(--selection); color: var(--blue); }
+.timing-key {
+  padding: 3px 7px; color: var(--ink); border-radius: 3px; white-space: nowrap;
+  background: color-mix(in srgb, var(--signal, var(--field)) 40%, var(--field));
+}
+.timing-key.faster { --signal: var(--fast); color: var(--ink); }
+.timing-key.slower { --signal: var(--slow); color: var(--ink); }
+
+}

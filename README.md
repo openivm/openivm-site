@@ -23,29 +23,52 @@ the `?data=` query parameter overrides the selected scale for an individual view
 DuckDB with and without OpenIVM, plus Feldera. The SF100 banner explains that expanding coverage
 requires further work. Missing results are not failures, and failed and unrun batches do not affect timings.
 
-**Overview** defaults to the latest published commit, Batch 2, and Spark versus Spark OpenIVM. Use the
-DuckDB preset or select any observed candidate and an explicit reference. The batch-by-commit matrix,
-wall-time matchup, query dot distribution and query table share one scope. Negative differences mean the
-candidate took less time. Batch wall time is not summed model time.
+The **Benchmark** headline opens one page and one client island. Its first rail switches **Engines: All | OpenIVM**;
+the second rail shows that view's tabs. **Data** sits at the top right and supplies both views, including local files
+(never uploaded) and remote `?data=` overrides. Switching views preserves scale without reloading the page.
 
-**Query explorer** (`#queries`) adds query-by-commit heatmaps for absolute duration, same-commit reference,
-previous observed comparable commit, or the median of successful observations in the prior ten comparable
-commits within the visible window. Failed previous baselines are not replaced by older successes. Filters
-for runner, workload, layer, resource type, search and sort, plus selected commit/batch/model and engines,
-live in the hash and survive navigation. `Ctrl+K` focuses query search; dots and cells are keyboard buttons.
-For example, `#queries?candidate=duckdb-openivm&reference=duckdb&batch=2&model=model.tpcdi.fact_trade`.
-Changing candidate manually clears the reference so arbitrary engines never get an inferred baseline.
+- **All Engines** (`/benchmark/#all/overview`) retains the production Overview, Engines and Commits pages.
+  The three batch charts retain their original scaling and interactions. The full-width heatmap has one
+  column per plotted commit, including multiple commits on the same UTC day, aligned to the same plot
+  coordinates. It retains combined Batches 2+3 by default; select an individual batch to inspect its matching trend.
+  Row trends show the corresponding duration; color compares with the prior ten comparable commits
+  (at least three successful observations). Active signals, Heuristics and Signals are removed.
+  Opaque, bold cell labels show rounded signed percentages without the `%` suffix; they hide when the
+  aligned columns are too narrow, leaving the color, tooltip and accessible label intact.
+  `Ctrl+K` focuses engine/commit search. Legacy candidate/reference parameters are ignored.
+- **OpenIVM Engines** (`/benchmark/#openivm/overview`) adapts the actual
+  [dbt Insights telemetry UI](https://ivmbench.z9.web.core.windows.net/) to Preact, preserving its Overview,
+  batch/commit matrix, shared-zero matchup, vertical dot distribution, model rows and mini histories,
+  query heatmap, query detail, and resizable metadata dock. Background surfaces use the OpenIVM purple
+  theme; timing/status colors retain their meanings. Spark and DuckDB each have a fixed with/without
+  OpenIVM comparison, with no arbitrary candidate/reference selectors. SF10, latest commit and Batch 2
+  are the defaults. The source UI is pinned to `mdrakiburrahman/dbt-insights` revision
+  `fd097e768564cd9c0f982f127c7728c1c2b21bb7`; adapted files are under `src/benchmark/openivm/`.
+  Both views use Inter and matching content gutters. Its scoped light/dark toggle cannot change the shared navigation.
+  The metadata dock fades between views, reserves bottom space, and retains its height and collapsed state.
+
+OpenIVM Engines uses `sf=100` in its hash for SF100, `family=duckdb` for DuckDB, and
+`window=10|30|90|all` for the visible history. Runner, project, search and selected commit are also
+URL-backed. For example:
+`/benchmark/#openivm/query/tpc-di%2Fstandard%2Fsf10/model.tpcdi.fact_trade?family=duckdb&sf=10`.
+Legacy `#overview`, `#engines`, `#commits` and `/benchmark/openivm/` links map to the corresponding shared-shell route.
+Query heatmap colors compare against the previous commit, the previous eight successful observations,
+or the same model/commit/Batch 2 in the engine without OpenIVM. Arrow keys and Enter operate dots and
+heatmap cells; the metadata separator supports arrow-key resizing and Home/End. Both views retain
+the pinned-ETag Parquet reader and `?data=` overrides.
 
 Pairs use exact `model_id`, not display names, within one source/workload/scale/commit/batch. Duplicate
 identities are ambiguous; missing, failed, skipped, not-run and zero-reference states remain distinct.
 Recorded model execution flags are shown without inferring incremental execution from engine names.
 All-runner history is labeled and is not a hardware-controlled comparison.
 
-Expand **Reproducibility & run evidence** for recorded runner, workflow attempt, timestamps, batch insert
-percentage, source and pinned ETag, plus contextual resource usage. Unpublished hardware, software versions,
+Expand **Run metadata** for recorded runner, workflow attempt, timestamps and batch insert
+percentage; **Data** retains the source chooser, pinned ETag and range-request inspection. Unpublished hardware, software versions,
 SQL, compile timing, input footprint and parity evidence stay explicitly unavailable. Rows affected are not
-input rows, and observed container memory is not host RAM. **Data & diagnostics** retains the source chooser
-and existing `#engines`, `#commits`, `#heuristics`, `#signals` and `#data` links.
+input rows, and observed container memory is not host RAM. Model layer/resource type is not dbt
+materialization. The reference's model-phase timings are mapped to real engine-batch wall times and
+labeled accordingly; its separate workloads, VM specs, parity, SQL and input measurements are never
+substituted into the OpenIVM dataset. Query modes use recorded flags only. Model time is not batch wall time.
 
 Run `npm run fixture` to generate ignored synthetic datasets in `.benchmark-fixtures/`, then visit
 `/benchmark/?data=/data/_server.parquet` to preview a richer history. The development server also serves
