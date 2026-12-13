@@ -7,6 +7,7 @@ import { durationChange, modelCells } from './openivm/heatmap/metrics.ts';
 import { runIdentity } from './data.ts';
 import { displayMargin, engineTotal, pairedComparison } from './comparison.ts';
 import { commitPath } from './openivm/app/routes.ts';
+import { recordedRuntime, validationText } from './runtime-metadata.ts';
 
 const run = (id: string, time = 1, other: Partial<Run> = {}): Run => ({
   commit_sha: id, committed_at: time, subject: '', branch: 'main', workload: 'tpc-di', scale_factor: 10, runner: 'runner-a', ...other,
@@ -14,6 +15,69 @@ const run = (id: string, time = 1, other: Partial<Run> = {}): Run => ({
 const model = (r: Run, engine: string, value: number | null, extra: Row = {}): Row => ({
   commit_sha: r.commit_sha, committed_at: r.committed_at, engine, batch: 2, model_id: 'model.a',
   model_name: 'same display name', status: 'success', execution_time_s: value, ...extra,
+});
+
+test('ordinary runtime follows the selected engine without filling missing facts from another engine or flat fields', () => {
+  const current = run('a', 1, {
+    engine_runtime_json: JSON.stringify({
+      spark: { versions: { spark: '4.1.0' }, config: { dbt_threads: 2 }, artifact_hashes: { runtime_image: `sha256:${'a'.repeat(64)}` },
+        validation: { mode: 'not_applicable', status: 'not_applicable' } },
+      'spark-openivm': { versions: { spark: '4.1.0' }, config: { dbt_threads: 4, openivm_validate: false },
+        validation: { mode: 'digest', status: 'not_run' } },
+      'duckdb-openivm': { config: { dbt_threads: 8 }, validation: { mode: 'exact', status: 'passed' } },
+    }),
+    engine_versions_json: JSON.stringify({ spark: '3.5.7', 'duckdb-openivm': 'legacy-should-not-fill' }),
+    engine_config_json: '{"dbt_threads":99}', artifact_hashes_json: JSON.stringify({ native_bundle: `sha256:${'b'.repeat(64)}` }),
+    validation_status: 'failed', validation_mode: 'exact',
+  });
+  const plain = recordedRuntime(current, 'spark'), ivm = recordedRuntime(current, 'spark-openivm'), duck = recordedRuntime(current, 'duckdb-openivm');
+  assert.equal(plain.versions?.spark, '4.1.0');
+  assert.equal(plain.legacyVersion, undefined);
+  assert.equal(plain.validation?.status, 'not_applicable');
+  assert.equal(ivm.config?.dbt_threads, 4);
+  assert.equal(ivm.config?.openivm_validate, false);
+  assert.equal(ivm.hashes, undefined);
+  assert.equal(duck.versions, undefined);
+  assert.equal(duck.legacyVersion, undefined);
+  assert.equal(duck.hashes, undefined);
+  assert.equal(duck.config?.dbt_threads, 8);
+  assert.equal(recordedRuntime(current, 'missing').config, undefined);
+  const sparkView = toSnapshot([current], [], [], 'spark', 'tpc-di', 10).runs[0];
+  const duckView = toSnapshot([current], [], [], 'duckdb', 'tpc-di', 10).runs[0];
+  assert.equal(sparkView.engine, 'spark-openivm');
+  assert.equal(sparkView.parity_status, 'not_checked');
+  assert.equal(duckView.engine, 'duckdb-openivm');
+  assert.equal(duckView.parity_status, 'passed');
+  assert.equal(sparkView.raw, duckView.raw);
+  assert.equal(validationText('failed'), 'Recorded validation failed');
+});
+
+test('legacy engine versions only fill an absent engine entry, never a paired-shaped component map', () => {
+  const legacy = run('a', 1, { engine_versions_json: '{"spark":"3.5.7","spark-openivm":"legacy"}' });
+  assert.equal(recordedRuntime(legacy, 'spark').legacyVersion, '3.5.7');
+  assert.equal(recordedRuntime(legacy, 'duckdb').legacyVersion, undefined);
+  assert.equal(recordedRuntime({ ...legacy, engine_runtime_json: '{"spark":{}}' }, 'spark').legacyVersion, undefined);
+  assert.equal(recordedRuntime({ ...legacy, engine_versions_json: '{"spark":"4.1.0","scala":"2.13.17"}' }, 'spark').legacyVersion, undefined);
+});
+
+test('paired flat facts stay authoritative and cannot describe an unmeasured vanilla engine', () => {
+  const paired = run('a', 1, { engine_versions_json: '{"spark":"4.1.0","java":"21"}',
+    engine_config_json: '{"dbt_threads":4}', validation_mode: 'digest', validation_status: 'not_run',
+    engine_runtime_json: '{"spark-openivm":{"versions":{"spark":"wrong"},"validation":{"status":"passed"}}}' });
+  const runtime = recordedRuntime(paired, 'spark-openivm', true);
+  assert.equal(runtime.versions?.spark, '4.1.0');
+  assert.equal(runtime.config?.dbt_threads, 4);
+  assert.equal(runtime.validation?.status, 'not_run');
+  assert.equal(recordedRuntime(paired, 'spark', true).versions, undefined);
+});
+
+test('malformed runtime metadata is explicit and never falls back to apparently valid legacy values', () => {
+  for (const engine_runtime_json of ['{', '[]', '{"spark":null}', '{"spark":{"versions":[]}}']) {
+    const runtime = recordedRuntime(run('a', 1, { engine_runtime_json, engine_versions_json: '{"spark":"legacy"}' }), 'spark');
+    assert.ok(runtime.errors.length, engine_runtime_json);
+    assert.equal(runtime.versions, undefined);
+    assert.equal(runtime.legacyVersion, undefined);
+  }
 });
 
 test('pairs exact identities in the same scope, not names, batches, workloads or scales', () => {

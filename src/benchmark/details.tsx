@@ -4,6 +4,7 @@ import { batchDuration, date, engineInfo, failureMessage, findings, median, seco
 import { epoch, runFilter, runIdentity } from './data.ts';
 import type { Batch } from './data.ts';
 import { EngineIcon, EngineMarker } from './engine-icon.tsx';
+import { recordedObject, recordedRuntime, validationText } from './runtime-metadata.ts';
 
 export type Nav = (page: string, change?: Record<string, string>) => string;
 export const num = (v: Row[string] | undefined) => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
@@ -25,10 +26,30 @@ const fmtDelta = (v: number | undefined) => v === undefined ? '—' : signed(v);
 const short = (sha: string) => sha.slice(0, 7);
 export const pretty = (key: string) => key.replaceAll('_', ' ');
 export function versions(run: Run) {
-  try {
-    const obj: unknown = JSON.parse(String(run.engine_versions_json ?? '{}'));
-    return obj && typeof obj === 'object' && !Array.isArray(obj) ? new Map(Object.entries(obj).filter(([, v]) => typeof v === 'string')) : new Map<string, string>();
-  } catch { return new Map<string, string>(); }
+  const ids = new Set([...Object.keys(recordedObject(run.engine_runtime_json).data ?? {}),
+    ...Object.keys(recordedObject(run.engine_versions_json).data ?? {})]);
+  return new Map([...ids].flatMap(id => {
+    const runtime = recordedRuntime(run, id);
+    const version = runtime.versions?.[id.replace(/-openivm$/, '')] ?? runtime.legacyVersion;
+    return typeof version === 'string' ? [[id, version]] : [];
+  }));
+}
+function EngineRuntime({ run, engine }: { run: Run; engine: string }) {
+  const runtime = recordedRuntime(run, engine);
+  const records: [string, unknown][] = [
+    ['Legacy engine version', runtime.legacyVersion],
+    ...Object.entries(runtime.versions ?? {}).map(([key, value]): [string, unknown] => [`Version: ${pretty(key)}`, value]),
+    ...Object.entries(runtime.config ?? {}).map(([key, value]): [string, unknown] => [`Config: ${pretty(key)}`, value]),
+    ...Object.entries(runtime.hashes ?? {}).map(([key, value]): [string, unknown] => [`Artifact: ${pretty(key)}`, value]),
+  ].filter(([, value]) => value !== undefined);
+  return <Panel title="Recorded engine runtime" note={engineInfo(engine)[0]}>
+    {!!runtime.errors.length && <p class="empty" role="alert">Invalid recorded metadata: {runtime.errors.join('; ')}</p>}
+    <p>Versions, configuration and artifacts apply only to this engine. Missing records are unavailable.</p>
+    <p>Validation: {validationText(runtime.validation?.status)}. Mode: {String(runtime.validation?.mode ?? 'Data not available yet')}.</p>
+    {records.length ? <div class="table-wrap"><table class="data-table"><tbody>{records.map(([label, value]) =>
+      <tr key={label}><th>{label}</th><td><code>{String(value)}</code></td></tr>)}</tbody></table></div>
+      : <p class="empty">Data not available yet.</p>}
+  </Panel>;
 }
 export function useSection(dataset: Dataset, section: Section, run?: Run, all = false) {
   const key = all ? '*' : run && runIdentity(run);
@@ -277,6 +298,7 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
       </tbody></table></div>
     </Panel>}
     {engine && <>
+      <EngineRuntime run={run} engine={engine} />
       <div class="detail-pair"><Panel title="Duration by commit" note="Wall clock · dashed marker = version change"><ReadState state={archive} /><div class="detail-controls"><div class="segments small"><button aria-pressed={!log} onClick={()=>setLog(false)}>Linear</button><button aria-pressed={log} onClick={()=>setLog(true)}>Log scale</button></div></div><Plot label="Batch durations over time" unit="s" time log={log} marks={versionMarks} sets={trend('duration_s', [1, 2, 3])} /></Panel>
         <Panel title="Incremental coverage over time" note="Batch 3 · model count"><ReadState state={archive} /><Plot label="Incremental model coverage" unit="models" time step limit={Math.max(1, ...history.map(r=>num(r.models_total)??0))} sets={trend('models_incremental', [3])} />
         {incrementalCount !== undefined && modelCount !== undefined && failedCount !== undefined &&

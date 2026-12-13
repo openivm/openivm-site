@@ -6,6 +6,7 @@ import { measurement, timingIndex } from '../../query-metrics.ts';
 import type { Measurement } from '../../query-metrics';
 import type { Family } from '../labels';
 import type { ModelSample, SeriesKey, TrendData, TrendModel } from '../heatmap/metrics';
+import { recordedRuntime } from '../../runtime-metadata.ts';
 
 export interface ModelRow {
   parity_status?: 'passed' | 'failed' | null;
@@ -20,6 +21,8 @@ export interface RunRow {
   started_at: number;
   commit_sha: string;
   ambiguous: boolean;
+  engine: string;
+  paired: boolean;
   parity_status?: 'passed' | 'failed' | 'error' | 'not_checked';
 }
 export interface Snapshot extends TrendData {
@@ -83,11 +86,16 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
     projects: raw.length ? [project] : [], models, phases: new Map([[project, timings]]), states,
     totals: new Map(comparison ? raw.map(run => [runIdentity(run), engineTotal(batchesIndex, run)]) : []),
     comparison: comparison ? comparisonSelection(comparison) : undefined,
-    runs: raw.map((run): RunRow => ({
-      raw: run, id: runIdentity(run), project, runner_name: text(run.runner) ?? 'Not recorded', started_at: epoch(run.started_at),
-      commit_sha: run.commit_sha, ambiguous: (batchesIndex.runsByIdentity.get(runIdentity(run))?.length ?? 0) !== 1,
-      parity_status: run.validation_status === 'not_run' ? 'not_checked'
-        : run.validation_status === 'passed' && run.validation_mode !== 'disabled' ? 'passed' : undefined,
-    })),
+    runs: raw.map((run): RunRow => {
+      const engine = `${family}-openivm`, paired = !!comparison;
+      const { validation } = recordedRuntime(run, engine, paired);
+      return {
+        raw: run, id: runIdentity(run), project, runner_name: text(run.runner) ?? 'Not recorded', started_at: epoch(run.started_at),
+        engine, paired,
+        commit_sha: run.commit_sha, ambiguous: (batchesIndex.runsByIdentity.get(runIdentity(run))?.length ?? 0) !== 1,
+        parity_status: validation?.status === 'not_run' ? 'not_checked' : validation?.status === 'failed' ? 'failed'
+          : validation?.status === 'passed' && ['digest', 'exact'].includes(String(validation.mode)) ? 'passed' : undefined,
+      };
+    }),
   };
 }

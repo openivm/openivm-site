@@ -96,6 +96,13 @@ materialization. The reference's model-phase timings are mapped to real engine-b
 labeled accordingly; its separate workloads, VM specs, parity, SQL and input measurements are never
 substituted into the OpenIVM dataset. Query modes use recorded flags only. Model time is not batch wall time.
 
+For ordinary CI snapshots, runtime facts come from `engine_runtime_json` for the named engine.
+The OpenIVM dock and PNG footer follow the selected family's OpenIVM engine; **All > Engines**
+shows the engine selected there, including vanilla baselines. Versions, configuration, artifact hashes
+and validation never fall back to another engine. Shared runner/hardware facts remain run-level.
+A legacy `{engineId: version}` map is used only when that engine has no runtime entry; missing
+fields inside a runtime entry remain unavailable. Paired files retain their authoritative flat runtime fields.
+
 Run `npm run fixture` to generate ignored synthetic datasets in `.benchmark-fixtures/`, then visit
 `/benchmark/?data=/data/_server.parquet` to preview a richer history. The development server also serves
 `one-commit.parquet`, `incompatible.parquet`, and `sf100-failures.parquet` with the strong ETags required by the reader. The development
