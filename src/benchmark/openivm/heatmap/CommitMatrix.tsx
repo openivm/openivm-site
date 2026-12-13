@@ -36,7 +36,7 @@ function EngineBadge({ family, openivm }: { family: Family; openivm: boolean }) 
 
 type MatrixPhase = SeriesKey | 'batch3';
 const modelPhases = ['create', 'incremental', 'batch3', 'spark'] as const;
-type DurationGuide = { left: number; top: number; width: number; height: number; paths: string[] };
+type DurationGuide = { column: number; left: number; top: number; width: number; height: number; paths: string[] };
 
 export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, model = false, byMachine = false, embedded = false }: {
   state?: (id: string, phase: SeriesKey) => string;
@@ -53,6 +53,9 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
   const duration = (id: string, phase: MatrixPhase) => phase === 'batch3' ? secondsOf(batch3?.(id)) : phaseDuration(id, phase);
   const state = (id: string, phase: MatrixPhase) => phase === 'batch3' ? batch3?.(id)?.status ?? 'missing' : phaseState?.(id, phase);
   const [percent, setPercent] = useState(false);
+  const [hoveredColumn, setHoveredColumn] = useState<number>();
+  const [focusedColumn, setFocusedColumn] = useState<number>();
+  const highlightedColumn = hoveredColumn ?? focusedColumn;
   const id = useId();
   const rail = useRef<HTMLDivElement>(null);
   const plot = useRef<HTMLDivElement>(null);
@@ -85,7 +88,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
           const next = tips[row + 1];
           return tip && next ? [`M${tip.x} ${tip.y}L${next.x} ${next.y}`] : [];
         });
-        return { left: first.left - origin.left, top: first.top - origin.top,
+        return { column, left: first.left - origin.left, top: first.top - origin.top,
           width: first.width, height: last.bottom - first.top, paths };
       }).filter(guide => guide.paths.length);
       setGuides(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
@@ -153,9 +156,16 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
             const y = positions[index];
             const machine = machinesByRun.get(commit.id);
             const label = `${phaseLabels[phase]} · ${commit.sha.slice(0, 7)}${machine ? ` · Machine ${machine.number}` : ''} · ${cell.seconds === undefined ? (state?.(commit.id, phase) ?? 'Missing') : timing(cell.seconds)} · ${cell.percent === undefined ? '% not comparable' : `${signed(cell.percent, '%')} vs median`} · ${cell.change === undefined ? 'seconds difference not comparable' : `${signed(cell.change, ' s')} vs median`}`;
-            return <td key={commit.id} className={active ? 'is-selected' : undefined}>
+            return <td key={commit.id} className={active ? 'is-selected' : undefined}
+              data-duration-highlight={showDurationBars && highlightedColumn === index ? '' : undefined}>
               <TimingCellButton change={value} extent={extent} selected={active} details={label} failed={state?.(commit.id, phase) === 'failed'}
-                aria-pressed={selected === undefined ? undefined : active} onClick={() => select(commit.id)}>
+                aria-pressed={selected === undefined ? undefined : active} onClick={() => select(commit.id)}
+                onPointerEnter={showDurationBars ? () => setHoveredColumn(index) : undefined}
+                onPointerLeave={showDurationBars ? () => setHoveredColumn(undefined) : undefined}
+                onPointerDown={showDurationBars ? () => setFocusedColumn(undefined) : undefined}
+                onFocus={event => { if (showDurationBars && event.currentTarget.matches(':focus-visible')) setFocusedColumn(index); }}
+                onBlur={() => setFocusedColumn(undefined)}
+                onKeyDown={event => { if (showDurationBars && event.currentTarget.matches(':focus-visible')) setFocusedColumn(index); }}>
                 <span className={showDurationBars ? 'overview-model-timing-value' : undefined}>
                   {machine && <MachineBadge {...machine} decorative />}
                   {cell.seconds === undefined ? state?.(commit.id, phase) ?? 'Missing' : percent ? signed(cell.percent, '%') : timing(cell.seconds)}
@@ -175,7 +185,8 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
           })}
         </tr>)}</tbody>
       </table>
-      {showDurationBars && guides.map((guide, column) => <svg key={column} className="overview-duration-guide" aria-hidden="true"
+      {showDurationBars && guides.map(guide => <svg key={guide.column} className="overview-duration-guide" aria-hidden="true"
+        data-duration-highlight={highlightedColumn === guide.column ? '' : undefined}
         viewBox={`0 0 ${guide.width} ${guide.height}`}
         style={{ left: `${guide.left}px`, top: `${guide.top}px`, width: `${guide.width}px`, height: `${guide.height}px` }}>
         {guide.paths.map(path => <path key={path} d={path} />)}

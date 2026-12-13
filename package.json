@@ -17,6 +17,7 @@
     "@astrojs/sitemap": "^3.7.4",
     "astro": "^7.3.5",
     "hyparquet": "^1.33.0",
+    "modern-screenshot": "^4.7.0",
     "preact": "^11.2.0"
   },
   "devDependencies": {

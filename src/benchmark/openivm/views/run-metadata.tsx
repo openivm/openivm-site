@@ -78,6 +78,7 @@ export function RunDock({ run, machine, loading, visible = true }: { run?: RunRo
         </div>
         <div className="transparency-dock-summary" aria-live="polite">
           {run ? <RevisionSummary run={run} collapsed={collapsed} /> : <span className="transparency-dock-subject">{empty}</span>}
+          {run && collapsed && <div className="transparency-export-revisions" hidden><RevisionSummary run={run} collapsed={false} /></div>}
         </div>
         <button className="overview-control transparency-dock-toggle" type="button" aria-controls={content} aria-expanded={!collapsed}
           aria-label={collapsed ? 'Expand run metadata' : 'Collapse run metadata'} onClick={() => {

@@ -47,6 +47,10 @@ export function BenchmarkExplainer({ open, onDismiss, trigger }: {
           <text class="t" x="300" y="263">Batches 2 and 3</text><text class="s" x="300" y="284">1% / 2% · insert-only</text>
           <text class="role" x="300" y="326">% of each generated batch</text>
           <rect class="engine" x="464" y="18" width="434" height="390" rx="16" />
+          <g aria-label="OpenIVM-enabled engine comparisons">
+          <title>OpenIVM-enabled engines: baseline and OpenIVM runs</title>
+          <rect class="engine openivm-enabled" x="474" y="24" width="414" height="148" rx="12" />
+          <image class="openivm-logo" href="/favicon.svg" x="850" y="32" width="28" height="28" />
           <image class="engine-logo" href="/icons/apachespark.svg" x="579" y="32" width="16" height="16" />
           <text class="eng" x="624" y="45">Spark</text>
           <image class="engine-logo" href="/icons/duckdb.svg" x="688" y="32" width="16" height="16" />
@@ -57,6 +61,7 @@ export function BenchmarkExplainer({ open, onDismiss, trigger }: {
           <rect class="box delta" x="690" y="82" width="190" height="58" rx="9" />
           <text class="t" x="785" y="105">OpenIVM</text><text class="s pink" x="785" y="126">build → Δ maintenance</text>
           <text class="role" x="681" y="160">wall clock · OpenIVM may fall back</text>
+          </g>
           <rect class="box" x="484" y="182" width="194" height="86" rx="9" />
           <image class="engine-logo" href="/icons/feldera.svg" x="543" y="193" width="16" height="16" />
           <text class="eng" x="594" y="206">Feldera</text>

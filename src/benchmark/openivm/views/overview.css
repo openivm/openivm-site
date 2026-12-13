@@ -29,15 +29,21 @@
 .overview-duration-matrix .timing-cell { height: 60px; padding-bottom: 6px; }
 .overview-model-timing-value { display: block; }
 .overview-model-duration-track { display: block; height: 3px; margin-top: 4px; }
-.overview-model-duration-bar { display: block; height: 100%; background: var(--blue); border-radius: 2px; }
+.overview-model-duration-bar { display: block; height: 100%; background: var(--blue); border-radius: 2px; transition: background-color 120ms ease; }
 .overview-duration-guide {
   position: absolute; z-index: 1; pointer-events: none; overflow: hidden;
   fill: none; stroke: var(--blue); stroke-width: 1; stroke-dasharray: 1 4; stroke-linecap: round; opacity: .3;
+  transition: opacity 120ms ease;
 }
+td[data-duration-highlight] .overview-model-duration-bar { background: color-mix(in srgb, var(--blue) 25%, white); }
+.overview-duration-guide[data-duration-highlight] { opacity: 1; stroke-width: 2; }
 .overview-duration-matrix .overview-model-timing-value,
 .overview-duration-matrix .overview-model-duration-track { position: relative; z-index: 2; }
 .overview-duration-matrix .overview-cell-trend { z-index: 2; }
 .overview-duration-matrix .overview-matrix-grid tr > th:first-child { z-index: 3; }
+@media (prefers-reduced-motion: reduce) {
+  .overview-model-duration-bar, .overview-duration-guide { transition: none; }
+}
 .overview-cell-trend {
   position: absolute; pointer-events: none; top: 0; left: calc(var(--cell-gap) / -2);
   width: calc(100% + var(--cell-gap)); height: 28px; overflow: visible;

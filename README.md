@@ -26,6 +26,12 @@ requires further work. Missing results are not failures, and failed and unrun ba
 The **Benchmark** headline opens one page and one client island. Its first rail switches **Engines: All | OpenIVM**;
 the second rail shows that view's tabs. **Data** sits at the top right and supplies both views, including local files
 (never uploaded) and remote `?data=` overrides. Switching views preserves scale without reloading the page.
+**Export to PNG**, immediately right of Data on every benchmark page, downloads the active view with its
+site header, filters, charts and current table/heatmap scroll positions. OpenIVM exports append the current
+run's complete metadata as a readable footer, even when the live dock is collapsed; the live dock stays unchanged. Hidden views,
+the site footer and export controls are omitted; clipped history is not expanded. Capture runs entirely
+in the browser, embeds fonts/icons and the heatmap canvas, and reports asset or rendering failures instead
+of downloading an incomplete image. The filename identifies the view and scale.
 **What this means**, next to the official Apache Parquet mark, opens a keyboard-accessible explanation
 of the standard TPC-DI experiment. Add `explain=1` to any benchmark hash query to link the modal directly,
 for example `/benchmark/#all/overview?explain=1`. Its native inline SVG in
@@ -63,6 +69,7 @@ published engine coverage varies by scale.
   Values are recorded model `execution_time_s`, not engine-batch wall times. Zero has zero width;
   missing, failed or ambiguous samples have no bar and retain their state in the cell and tooltip.
   Faint dotted guides join adjacent valid bar tips within each commit, breaking at unavailable samples.
+  Hovering or keyboard-focusing a cell emphasizes that commit's bars and guide without changing their geometry.
   The top engine-batch matrix uses the same bars and guides across its original three rows, but its own
   separate scale measures recorded batch wall times. Date/time headers are unchanged.
 

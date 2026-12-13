@@ -15,6 +15,7 @@
 .benchmark-explainer .benchmark-diagram { display: block; width: 100%; min-width: 1280px; height: auto; }
 .benchmark-explainer .benchmark-diagram {
   .engine { fill: color-mix(in srgb, var(--surface) 60%, transparent); stroke: var(--border); }
+  .engine.openivm-enabled { fill: none; stroke: var(--accent); stroke-opacity: .65; }
   .eng { font: 600 14px var(--font-sans); fill: var(--text); text-anchor: middle; }
   .role { font: 400 11.5px var(--font-mono); fill: var(--faint); text-anchor: middle; }
   .box { fill: var(--surface-2); stroke: var(--border-strong); }

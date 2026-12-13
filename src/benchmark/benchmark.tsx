@@ -5,6 +5,36 @@ import { benchmarkHref, benchmarkRoute } from './benchmark-routing';
 import { BenchmarkExplainer } from './benchmark-explainer';
 import './benchmark.css';
 
+function ExportPngButton({ route }: { route: ReturnType<typeof benchmarkRoute> }) {
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+  async function download() {
+    if (pending.current) return;
+    pending.current = true;
+    setExporting(true);
+    setError('');
+    const href = location.href;
+    try {
+      const { exportBenchmarkPng } = await import('./export-png');
+      const view = `${route.area}-${route.page || 'sources'}`.replace(/[^a-z0-9-]+/gi, '-');
+      await exportBenchmarkPng(`openivm-benchmark-${view}-sf${route.scale}-${new Date().toISOString().slice(0, 10)}.png`, href);
+    } catch (cause) {
+      setError(`PNG export failed. ${cause instanceof Error ? cause.message : 'The browser could not capture this view.'}`);
+    } finally {
+      pending.current = false;
+      setExporting(false);
+    }
+  }
+  return <>
+    <button class="export-png" type="button" disabled={exporting} aria-busy={exporting} onClick={download} data-export-ignore>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></svg>
+      <span>{exporting ? 'Exporting...' : 'Export to PNG'}</span>
+    </button>
+    {error && <p class="export-error" role="alert" data-export-ignore>{error}</p>}
+  </>;
+}
+
 export default function Benchmark() {
   const read = () => benchmarkRoute(location.pathname, location.hash);
   const [route, setRoute] = useState(read);
@@ -58,9 +88,12 @@ export default function Benchmark() {
       </nav>
       <div class="benchmark-actions">
         <button ref={explainTrigger} type="button" aria-haspopup="dialog" onClick={() => explain(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 10v7M12 6v2" /></svg>What this means</button>
-        <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', new URLSearchParams({ view: selected }), route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
-          <span class="parquet-icon" aria-hidden="true" />Data
-        </a>
+        <div class="benchmark-data-actions">
+          <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', new URLSearchParams({ view: selected }), route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
+            <span class="parquet-icon" aria-hidden="true" />Data
+          </a>
+          <ExportPngButton route={route} />
+        </div>
       </div>
     </aside>
     <aside class="rail benchmark-tabs" aria-label="Benchmark navigation"><nav>
