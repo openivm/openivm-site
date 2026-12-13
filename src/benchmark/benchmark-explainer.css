@@ -1,5 +1,5 @@
 .benchmark-explainer {
-  width: min(1100px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px);
+  width: min(1400px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px);
   margin: auto; padding: 0; overflow: auto; border: 1px solid #49365f; border-radius: 14px;
   background: #140e1f; color: #f1ecf8; font: 14px/1.55 var(--font-sans);
   box-shadow: 0 24px 80px #0009;
@@ -12,7 +12,7 @@
 .benchmark-explainer .explainer-heading button { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid #49365f; border-radius: 7px; background: #211830; color: inherit; cursor: pointer; }
 .benchmark-explainer .explainer-body { padding: 20px 24px 24px; }
 .benchmark-explainer .explainer-diagram-scroll { overflow-x: auto; }
-.benchmark-explainer .benchmark-diagram { display: block; width: 100%; min-width: 820px; height: auto; }
+.benchmark-explainer .benchmark-diagram { display: block; width: 100%; min-width: 1280px; height: auto; }
 .benchmark-explainer .benchmark-diagram {
   .engine { fill: color-mix(in srgb, var(--surface) 60%, transparent); stroke: var(--border); }
   .eng { font: 600 14px var(--font-sans); fill: var(--text); text-anchor: middle; }
