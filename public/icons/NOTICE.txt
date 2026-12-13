@@ -1,0 +1,6 @@
+Apache Parquet mark: Simple Icons, apacheparquet.svg.
+Source: https://github.com/simple-icons/simple-icons/blob/develop/icons/apacheparquet.svg
+Simple Icons artwork is distributed under CC0 1.0:
+https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md
+Apache Parquet and its logo are trademarks of the Apache Software Foundation.
+Use here identifies the file format and does not imply endorsement.

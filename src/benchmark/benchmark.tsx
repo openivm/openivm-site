@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import AllEngines, { Icon } from './main';
 import OpenIVM from './openivm/app/App';
 import { benchmarkHref, benchmarkRoute } from './benchmark-routing';
+import { BenchmarkExplainer } from './benchmark-explainer';
 import './benchmark.css';
 
 export default function Benchmark() {
@@ -9,6 +10,7 @@ export default function Benchmark() {
   const [route, setRoute] = useState(read);
   const [source, setSource] = useState<string | File | undefined>(() => new URLSearchParams(location.search).get('data') ?? undefined);
   const search = useRef(location.search);
+  const explainTrigger = useRef<HTMLButtonElement>(null);
   const [visited, setVisited] = useState({ all: route.area !== 'openivm', openivm: route.area === 'openivm' });
   const selected = route.area === 'data' ? route.params.get('view') === 'openivm' ? 'openivm' : 'all' : route.area;
   const remembered = useRef({ all: '#all/overview', openivm: '#openivm/overview' });
@@ -42,6 +44,11 @@ export default function Benchmark() {
     return benchmarkHref(area, saved.page, saved.params, route.scale);
   };
   const tabs = selected === 'all' ? ['Overview', 'Engines', 'Commits'] : ['Overview', 'Query heatmap'];
+  const explain = (open: boolean) => {
+    const params = new URLSearchParams(route.params);
+    if (open) params.set('explain', '1'); else params.delete('explain');
+    location.hash = benchmarkHref(route.area, route.page, params, route.scale);
+  };
   const tabParams = route.area === 'data' ? benchmarkRoute('/benchmark/', remembered.current[selected]).params : route.params;
   return <div class="benchmark-shell">
     <aside class="rail engine-switch" aria-label="Engine views">
@@ -49,9 +56,12 @@ export default function Benchmark() {
         <a href={switchTo('all')} class={selected === 'all' ? 'active' : ''} aria-current={selected === 'all' ? 'true' : undefined}>All</a>
         <a href={switchTo('openivm')} class={selected === 'openivm' ? 'active' : ''} aria-current={selected === 'openivm' ? 'true' : undefined}>OpenIVM</a>
       </nav>
-      <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', new URLSearchParams({ view: selected }), route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h10l4 4v16H5V2Zm10 0v5h4M8 10v9m4-9v9m4-9v9M8 13h8M8 16h8" /></svg>Data
-      </a>
+      <div class="benchmark-actions">
+        <button ref={explainTrigger} type="button" aria-haspopup="dialog" onClick={() => explain(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 10v7M12 6v2" /></svg>What this means</button>
+        <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', new URLSearchParams({ view: selected }), route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
+          <span class="parquet-icon" aria-hidden="true" />Data
+        </a>
+      </div>
     </aside>
     <aside class="rail benchmark-tabs" aria-label="Benchmark navigation"><nav>
       {tabs.map(name => {
@@ -62,5 +72,6 @@ export default function Benchmark() {
     </nav></aside>
     {(visited.all || route.area !== 'openivm') && <div hidden={route.area === 'openivm'}><AllEngines customSource={source} chooseSource={chooseSource} /></div>}
     {(visited.openivm || route.area === 'openivm') && <OpenIVM active={route.area === 'openivm'} customSource={source} />}
+    <BenchmarkExplainer open={route.params.get('explain') === '1'} onDismiss={() => explain(false)} trigger={explainTrigger} />
   </div>;
 }

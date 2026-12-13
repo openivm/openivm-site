@@ -56,6 +56,7 @@ export function AlignedHeatmap({ history, width, batch, combined, setCombined, s
               const tone = failures[i] ? 'failed' : delta === undefined ? 'missing' : delta >= 6 ? 'slow' : delta <= -6 ? 'fast' : 'steady';
               const detail = `${name} · ${combined ? 'Batches 2 + 3 combined' : `Batch ${batch}`} · ${run.commit_sha.slice(0, 7)} · ${date(run.committed_at)} · ${failures[i] ? `Failed: ${failures[i]}` : value === undefined ? 'Missing measurement' : `${seconds(value)} s`} · ${delta === undefined ? 'No comparable baseline' : `${signed(delta)} vs prior 10 comparable commits`}`;
               const label = failures[i] ? '×' : delta === undefined ? '·' : signed(delta).replace('%', '');
+              const direction = failures[i] ? 'failed' : delta === undefined || Math.round(Math.abs(delta)) === 0 ? 'neutral' : delta < 0 ? 'fast' : 'slow';
               const edge = domain.length > 1 && (i === 0 || i === domain.length - 1);
               const available = Math.min(60, spacing - 2) / (edge ? 2 : 1);
               const showLabel = available >= Math.max(20, label.length * 7.2 + 4);
@@ -69,7 +70,7 @@ export function AlignedHeatmap({ history, width, batch, combined, setCombined, s
                       const target = event.key === 'ArrowLeft' ? cell?.previousElementSibling : cell?.nextElementSibling;
                       target?.querySelector('button')?.focus();
                     }
-                  }}>{showLabel && <span class="heat-delta" aria-hidden="true" style={edge ? { transform: `translateX(${i === 0 ? '50%' : '-50%'})` } : undefined}>{label}</span>}</button>
+                  }}>{showLabel && <span class="heat-delta" data-direction={direction} aria-hidden="true" style={edge ? { transform: `translateX(${i === 0 ? '50%' : '-50%'})` } : undefined}>{label}</span>}</button>
                 {current !== undefined && <svg class="aligned-cell-trend" style={{ clipPath: edgeClip(i) }} viewBox="0 0 100 31" preserveAspectRatio="none" aria-hidden="true">
                   <path d={path} fill="none" stroke={color} stroke-width="1.5" stroke-dasharray={dashed ? '4 2' : undefined} vector-effect="non-scaling-stroke" />
                   <line class="aligned-heat-point" data-commit={run.commit_sha} x1="50" x2="50" y1={current} y2={current + .01} stroke={color} stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke" />
@@ -80,6 +81,6 @@ export function AlignedHeatmap({ history, width, batch, combined, setCombined, s
         })}
       </table>
     </div>
-    <div class="heat-key"><span class="fast">Faster</span><span class="steady">Near baseline</span><span class="slow">Slower</span><span>Labels: % vs prior 10 comparable commits</span><span>Line: duration, scaled per engine · same commit positions as the charts above</span><span>Missing / failed measurements break the line</span></div>
+    <div class="heat-key"><span class="fast">Faster</span><span class="steady">Near baseline</span><span class="slow">Slower</span><span>Labels: % vs prior 10 comparable commits · gray rounds to 0 · fill is neutral below 6% change</span><span>Line: duration, scaled per engine · same commit positions as the charts above</span><span>Missing / failed measurements break the line</span></div>
   </section>;
 }

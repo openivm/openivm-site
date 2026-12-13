@@ -1,0 +1,40 @@
+.benchmark-explainer {
+  width: min(1100px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px);
+  margin: auto; padding: 0; overflow: auto; border: 1px solid #49365f; border-radius: 14px;
+  background: #140e1f; color: #f1ecf8; font: 14px/1.55 var(--font-sans);
+  box-shadow: 0 24px 80px #0009;
+}
+.benchmark-explainer[open] { animation: explainer-enter 160ms ease-out; }
+.benchmark-explainer::backdrop { background: rgb(5 3 10 / 78%); backdrop-filter: blur(5px); }
+.benchmark-explainer :focus-visible { outline: 2px solid #d5b9ff; outline-offset: 3px; }
+.benchmark-explainer .explainer-heading { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 24px; border-bottom: 1px solid #372a4f; background: #140e1f; }
+.benchmark-explainer h2 { font-size: 18px; font-weight: 600; margin: 0; }
+.benchmark-explainer .explainer-heading button { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid #49365f; border-radius: 7px; background: #211830; color: inherit; cursor: pointer; }
+.benchmark-explainer .explainer-body { padding: 20px 24px 24px; }
+.benchmark-explainer .explainer-diagram-scroll { overflow-x: auto; }
+.benchmark-explainer .benchmark-diagram { display: block; width: 100%; min-width: 820px; height: auto; }
+.benchmark-explainer .benchmark-diagram {
+  .engine { fill: color-mix(in srgb, var(--surface) 60%, transparent); stroke: var(--border); }
+  .eng { font: 600 14px var(--font-sans); fill: var(--text); text-anchor: middle; }
+  .role { font: 400 11.5px var(--font-mono); fill: var(--faint); text-anchor: middle; }
+  .box { fill: var(--surface-2); stroke: var(--border-strong); }
+  .box.delta { stroke: var(--insert); }
+  .box.input { fill: var(--bg); }
+  .t { font: 600 13px var(--font-mono); fill: var(--text); text-anchor: middle; }
+  .s { font: 400 11.5px var(--font-mono); fill: var(--muted); text-anchor: middle; }
+  .flow path { fill: none; stroke: var(--faint); stroke-width: 1.6; }
+  .head { fill: var(--faint); }
+  .lbl { font: 400 11px var(--font-mono); fill: var(--faint); }
+  .pink { fill: var(--insert); }
+  .engine-logo { filter: brightness(0) invert(1); }
+}
+.benchmark-explainer .explainer-footnote { margin: 10px 0; font-size: 11.5px; color: var(--faint); }
+.benchmark-explainer .explainer-sources { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11.5px; }
+.benchmark-explainer .explainer-sources a { color: #dac1ff; }
+@keyframes explainer-enter { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+@media (max-width: 600px) {
+  .benchmark-explainer { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .benchmark-explainer .explainer-heading { padding: 12px 16px; }
+  .benchmark-explainer .explainer-body { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .benchmark-explainer[open] { animation: none; } }
