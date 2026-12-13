@@ -78,15 +78,18 @@ export function PairedWallClock({ data }: { data: Snapshot }) {
   if (!comparison) return null;
   const main = data.totals.get(comparison.main), pr = data.totals.get(comparison.pr);
   const { change, percent } = durationChange(main?.value, pr?.value);
+  const validation = data.runs.find(run => run.id === comparison.main)?.raw.validation_status;
   const maximum = Math.max(main?.value ?? 0, pr?.value ?? 0);
   const width = (seconds: number) => `${maximum ? 100 * seconds / maximum : 0}%`;
   return <section className="panel overview-wall overview-paired-wall" aria-labelledby="wall-title">
-    <div className="overview-wall-header"><p className="eyebrow">Timed E2E / Batches 1 + 2 + 3</p></div>
+    <div className="overview-wall-header"><p className="eyebrow">Timed E2E / Batches 1 + 2 + 3</p>
+      <span className="pill">{validation === 'not_run' ? 'Parity validation not run' : validation === 'passed' ? 'Recorded parity validation passed' : 'Parity: Data not available yet'}</span>
+    </div>
     <h2 id="wall-title">Spark OpenIVM: main vs PR</h2>
     <strong className="overview-wall-change" aria-live="polite">
       {change === undefined ? 'E2E comparison unavailable' : <>
         <u className={tone(change).trim()}>{signed(change, ' s')}</u> · <u className={tone(percent).trim()}>{percent === undefined ? 'Percentage unavailable' : signed(percent, '%')}</u>
-        {' · '}{displayMargin(change, percent, 5)}
+        {' · '}{displayMargin(main?.durations, pr?.durations, 5)}
       </>}
     </strong>
     <p className="overview-note">PR minus main. Sum of the three timed engine batches, not elapsed workflow time or summed model time. Setup, warm-up, builds, rendering and publication are excluded.</p>
@@ -252,7 +255,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
         <span className={`overview-model-change${tone(item.change)}`} style={{ '--heat': `${heatStrength(magnitude(item), extent)}%` } as CSSProperties}>
           <small>Change</small>{signed(magnitude(item), percent ? '%' : ' s')}
         </span>
-        <span><small>{paired ? 'Single-pass signal' : 'Second batch mode'}</small>{paired ? displayMargin(item.change, item.percent) : item.mode ?? 'Not recorded'}</span>
+        <span><small>{paired ? 'Single-pass signal' : 'Second batch mode'}</small>{paired ? displayMargin(item.a, item.b) : item.mode ?? 'Not recorded'}</span>
       </button>)}</div>
     <div id="overview-model-detail" className="panel overview-detail">
       <h3 ref={detailHeading} tabIndex={-1}>Selected model</h3>

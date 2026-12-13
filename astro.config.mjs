@@ -14,10 +14,8 @@ const fixtures = new Map(
 
 /** @returns {import('vite').Plugin} */
 function fixtureRanges() {
-  return {
-    name: 'benchmark-fixture-ranges',
-    apply: 'serve',
-    configureServer(server) {
+  /** @param {import('vite').ViteDevServer | import('vite').PreviewServer} server */
+  function configure(server) {
       server.middlewares.use(async (req, res, next) => {
         const path = fixtures.get(new URL(req.url ?? '/', 'http://localhost').pathname);
         if (!path || !['HEAD', 'GET'].includes(req.method ?? '')) return next();
@@ -51,8 +49,8 @@ function fixtureRanges() {
         res.setHeader('Content-Length', end - start);
         return res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end));
       });
-    },
-  };
+  }
+  return { name: 'benchmark-fixture-ranges', apply: 'serve', configureServer: configure, configurePreviewServer: configure };
 }
 
 export default defineConfig({

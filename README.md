@@ -98,7 +98,9 @@ substituted into the OpenIVM dataset. Query modes use recorded flags only. Model
 
 Run `npm run fixture` to generate ignored synthetic datasets in `.benchmark-fixtures/`, then visit
 `/benchmark/?data=/data/_server.parquet` to preview a richer history. The development server also serves
-`one-commit.parquet`, `incompatible.parquet`, and `sf100-failures.parquet` with the strong ETags required by the reader. `npm test`
+`one-commit.parquet`, `incompatible.parquet`, and `sf100-failures.parquet` with the strong ETags required by the reader. The local
+preview server supports the same fixture routes, including producer-supplied `paired.parquet` and `paired-same-sha.parquet`.
+Fixtures are not part of the deployed static site. `npm test`
 regenerates these fixtures before running the dashboard tests. They are for local development only.
 
 ### Paired Spark PR comparisons

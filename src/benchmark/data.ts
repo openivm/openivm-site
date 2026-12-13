@@ -14,7 +14,7 @@ const sections = Object.keys(contract.sections) as Section[];
 const eager: Section[] = ['run', 'engine_batch'];
 const fields = (section: Section) => ({ ...contract.common, ...contract.sections[section] });
 const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
-const optionalFields = (section: Section) => ({ ...contract.optional.common,
+const optionalFields = (section: Section) => ({ ...contract.execution,
   ...(section === 'run' || section === 'engine_batch' ? contract.optional[section] : {}) });
 export const runIdentity = (row: Row): string => row.execution_id == null ? String(row.commit_sha) : `execution:${row.execution_id}`;
 export const runFilter = (run: Run): DatasetFilter => ({
@@ -59,7 +59,7 @@ export function validate(metadata: FileMetaData) {
   const schema = new Map(metadata.schema.slice(1).map(field => [field.name, field]));
   const kind = kv.get('ivmbench.kind');
   if (kind && kind !== 'paired-comparison') mismatch(`unsupported dataset kind ${kind}.`);
-  for (const [name, type] of Object.entries(contract.optional.common)) {
+  for (const [name, type] of Object.entries(contract.execution)) {
     if ((kind === 'paired-comparison' || schema.has(name)) && !matches(schema.get(name), type))
       mismatch(`${name} must be ${type}.`);
   }
@@ -178,7 +178,7 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
       matches(metadata.schema.find(field => field.name === name), type)).map(([name]) => name));
     const required = fields(section);
     const columns = selected
-      ? [...new Set([...core, ...Object.keys(contract.optional.common).filter(name => optional.has(name)),
+      ? [...new Set([...core, ...Object.keys(contract.execution).filter(name => optional.has(name)),
         ...selected.filter(name => Object.hasOwn(required, name) || optional.has(name))])]
       : [...Object.keys(required), ...optional];
     const results: Row[] = [];

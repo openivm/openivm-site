@@ -184,6 +184,11 @@ test('paired same-SHA executions retain separate batches, exact model IDs and th
     [runIdentity(main), main.commit_sha, 'Main'], [runIdentity(pr), pr.commit_sha, 'PR'],
   ]);
   assert.deepEqual([...snapshot.totals.values()].map(total => total.value), [60, 63]);
+  const decimalBatches = batches.filter(batch => batch.execution_id === main.execution_id)
+    .map((batch, i) => ({ ...batch, duration_s: [.1, .2, .3][i] }));
+  const decimalTotal = engineTotal(timingIndex(decimalBatches, [main], 'batch'), main);
+  assert.equal(decimalTotal.value, .6);
+  assert.deepEqual(decimalTotal.durations, [.1, .2, .3]);
   assert.ok(snapshot.runs.every(run => !run.ambiguous));
   assert.ok([...snapshot.phases.get(main.workload)!.values()].every(phases => phases.spark === undefined));
   const query = snapshot.models.find(model => model.id === 'model.a')!;
@@ -208,11 +213,22 @@ test('execution joins never fall back to SHA for missing IDs, conflicting roles 
 });
 
 test('single-pass display margins use both strict thresholds and retain zero-reference uncertainty', () => {
-  assert.equal(displayMargin(1, 16), 'Within display margin');
-  assert.equal(displayMargin(1.01, 15), 'Within display margin');
-  assert.equal(displayMargin(1.01, 15.01), 'Slower beyond display margin');
-  assert.equal(displayMargin(-1.01, -15.01), 'Faster beyond display margin');
-  assert.equal(displayMargin(5, 16, 5), 'Within display margin');
-  assert.equal(displayMargin(5.01, 15.01, 5), 'Slower beyond display margin');
+  assert.equal(displayMargin(5, 6), 'Within display margin');
+  assert.equal(displayMargin(10, 11.5), 'Within display margin');
+  assert.equal(displayMargin(5, 6.01), 'Slower beyond display margin');
+  assert.equal(displayMargin(5, 3.99), 'Faster beyond display margin');
+  assert.equal(displayMargin(20, 25, 5), 'Within display margin');
+  assert.equal(displayMargin(20, 25.01, 5), 'Slower beyond display margin');
+  assert.equal(displayMargin(0, 5), 'No comparable percentage');
   assert.equal(displayMargin(5, undefined), 'No comparable percentage');
+  for (const candidate of [12.65, 9.35]) {
+    const raw = difference({ state: 'ok', value: candidate, note: '' }, { state: 'ok', value: 11, note: '' });
+    assert.ok(Math.abs(raw.percent!) > 15, 'Exercise binary rounding beyond the exact decimal boundary');
+    assert.equal(displayMargin(11, candidate), 'Within display margin');
+  }
+  assert.equal(displayMargin(11, 12.650000000001), 'Slower beyond display margin');
+  assert.equal(displayMargin(11, 9.349999999999), 'Faster beyond display margin');
+  assert.equal(displayMargin([20, 20, 20], [23, 23, 23], 5), 'Within display margin');
+  assert.equal(displayMargin([20, 20, 20], [23, 23, 23.000000000000004], 5), 'Slower beyond display margin');
+  assert.equal(displayMargin([20, 20, 20], [17, 17, 16.999999999999996], 5), 'Faster beyond display margin');
 });

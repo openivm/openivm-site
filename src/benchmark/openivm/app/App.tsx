@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { epoch, openDataset } from '../../data';
+import { epoch, openDataset, runIdentity } from '../../data';
 import type { Dataset, Meter, Row, Run } from '../../data';
 import { pairedComparison } from '../../comparison';
 import type { Comparison } from '../../comparison';
@@ -82,13 +82,17 @@ export default function App({ active, customSource, onRenderState }: {
     const next = new URLSearchParams(params);
     next.set('sf', String(comparison.main.scale_factor));
     next.delete('family'); next.delete('runner');
-    if (!['main', 'pr'].includes(next.get('role') ?? '')) next.set('role', 'pr');
+    const candidates = [comparison.main, comparison.pr];
+    const bySha = candidates.filter(run => run.commit_sha === segments[1]);
+    const explicit = commitPage ? candidates.find(run => runIdentity(run) === segments[1]) ?? (bySha.length === 1 ? bySha[0] : undefined) : undefined;
+    if (explicit) next.set('role', explicit === comparison.main ? 'main' : 'pr');
+    else if (!['main', 'pr'].includes(next.get('role') ?? '')) next.set('role', 'pr');
     const hash = href(segments.map(encodeURIComponent).join('/'), next);
     if (hash !== location.hash) {
       history.replaceState(history.state, '', hash);
       window.dispatchEvent(new Event('hashchange'));
     }
-  }, [active, comparison, params]);
+  }, [active, comparison, params, commitPage, segments]);
   const projects = [...new Set(data?.runs.filter(run => run.scale_factor === sf).map(run => run.workload) ?? [])];
   const fixedProject = page === 'project' || page === 'query' ? segments[1] : undefined;
   const equivalent = fixedProject && projects.filter(name => name.replace(/\/sf\d+$/, '') === fixedProject.replace(/\/sf\d+$/, ''));
@@ -112,8 +116,10 @@ export default function App({ active, customSource, onRenderState }: {
     ? snapshot.comparison[params.get('role') === 'main' ? 'main' : 'pr'] : params.get('commit');
   const selectionDomain = commitPage ? snapshot?.commits ?? [] : commits;
   const legacyMatches = selectionDomain.filter(commit => commit.sha === wanted);
-  const selected = selectionDomain.find(commit => commit.id === wanted) ?? (legacyMatches.length === 1 ? legacyMatches[0] : undefined)
-    ?? (commitPage ? undefined : commits.at(-1));
+  const exact = selectionDomain.find(commit => commit.id === wanted);
+  const ambiguousSelection = !exact && legacyMatches.length > 1;
+  const selected = exact ?? (legacyMatches.length === 1 ? legacyMatches[0] : undefined)
+    ?? (commitPage || ambiguousSelection ? undefined : commits.at(-1));
   const run = snapshot?.runs.find(run => run.id === selected?.id);
   const times = snapshot?.phases.get(project);
   const machinesByRun = new Map<string, MachineBadgeData>();
@@ -186,6 +192,7 @@ export default function App({ active, customSource, onRenderState }: {
       {!current ? <section class="panel status" role="status">Loading benchmark history…</section>
         : current.error ? <section class="panel status status-error" role="alert">{current.error} <button onClick={() => setRevision(value => value + 1)}>Retry</button> <a href={sourceHref}>Data source</a></section>
         : !snapshot?.commits.length ? <section class="panel empty"><h2>No matching runs</h2><p>No published workload and runner matches SF{sf} in this source.</p></section>
+        : ambiguousSelection ? <section class="panel status status-error" role="alert">This SHA identifies multiple executions. Select a specific run from the batch matrix.</section>
         : <>
           {!data?.dataset.report.panels.has('model') && <section class="panel status" role="status">Model timings: Data not available yet. {data?.dataset.report.unavailable.get('model')}</section>}
           {(overview || commitPage) && run && selected ? <div class="overview">

@@ -5,6 +5,17 @@ import type { Measurement, TimingIndex } from './query-metrics.ts';
 
 export interface Comparison { id: string; main: Run; pr: Run }
 export interface ComparisonSelection { id: string; main: string; pr: string }
+export interface EngineTotal extends Measurement { durations?: readonly number[] }
+
+function decimalUnits(values: readonly number[]) {
+  const decimals = values.map(value => {
+    const [mantissa, exponent = '0'] = String(value).split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    return { units: BigInt(whole + fraction), exponent: Number(exponent) - fraction.length };
+  });
+  const exponent = Math.min(...decimals.map(value => value.exponent));
+  return { exponent, units: decimals.map(value => value.units * 10n ** BigInt(value.exponent - exponent)) };
+}
 
 export function pairedComparison(runs: Run[], kind?: string, fileIdentity?: string): Comparison | undefined {
   if (kind !== 'paired-comparison') return undefined;
@@ -34,16 +45,29 @@ export function comparisonSelection(comparison: Comparison): ComparisonSelection
   return { id: comparison.id, main: runIdentity(comparison.main), pr: runIdentity(comparison.pr) };
 }
 
-export function engineTotal(index: TimingIndex, run: Run): Measurement {
+export function engineTotal(index: TimingIndex, run: Run): EngineTotal {
   const batches = [1, 2, 3].map(batch => measurement(index, run, 'spark-openivm', batch));
   const unavailable = batches.find(value => value.state !== 'ok');
   if (unavailable) return { state: unavailable.state, note: batches.map((value, i) => `Batch ${i + 1}: ${value.note}`).join('; ') };
-  return { state: 'ok', value: batches.reduce((total, batch) => total + batch.value!, 0), note: 'Sum of timed engine Batches 1, 2 and 3' };
+  const durations = batches.map(batch => batch.value!);
+  const { units, exponent } = decimalUnits(durations);
+  const value = Number(`${units.reduce((sum, duration) => sum + duration, 0n)}e${exponent}`);
+  return Number.isFinite(value) ? { state: 'ok', value, durations, note: 'Sum of timed engine Batches 1, 2 and 3' }
+    : { state: 'unavailable', note: 'Combined engine duration exceeds the supported numeric range' };
 }
 
-export function displayMargin(change: number | undefined, percent: number | undefined, absolute = 1) {
-  if (change === undefined || percent === undefined) return 'No comparable percentage';
-  return Math.abs(change) > absolute && Math.abs(percent) > 15
-    ? change > 0 ? 'Slower beyond display margin' : 'Faster beyond display margin'
+export function displayMargin(reference: number | readonly number[] | undefined, candidate: number | readonly number[] | undefined, absolute = 1) {
+  if (reference === undefined || candidate === undefined) return 'No comparable percentage';
+  const left = typeof reference === 'number' ? [reference] : reference, right = typeof candidate === 'number' ? [candidate] : candidate;
+  if (!left.length || !right.length || [...left, ...right].some(value => !Number.isFinite(value) || value < 0))
+    return 'No comparable percentage';
+  // Compare the recorded decimal durations, not a percent already perturbed by binary subtraction.
+  const { units } = decimalUnits([...left, ...right, absolute]);
+  const main = units.slice(0, left.length).reduce((sum, value) => sum + value, 0n);
+  const pr = units.slice(left.length, -1).reduce((sum, value) => sum + value, 0n), threshold = units.at(-1)!;
+  if (!main) return 'No comparable percentage';
+  const change = pr - main, magnitude = change < 0n ? -change : change;
+  return magnitude > threshold && magnitude * 100n > main * 15n
+    ? change > 0n ? 'Slower beyond display margin' : 'Faster beyond display margin'
     : 'Within display margin';
 }

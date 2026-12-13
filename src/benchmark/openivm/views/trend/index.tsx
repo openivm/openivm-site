@@ -134,7 +134,7 @@ export function QueryView({ project, model, ...scope }: TrendScope & { project: 
           return <tr key={key}><th scope="row">{seriesLabels[key]}</th><td>{statusTime(main)}</td><td>{statusTime(pr)}</td>
             <td>{change === undefined ? '—' : `${change > 0 ? '+' : ''}${change.toFixed(2)} s`}</td>
             <td>{percent === undefined ? a === 0 ? 'Zero reference' : '—' : `${percent > 0 ? '+' : ''}${percent.toFixed(1)}%`}</td>
-            <td>{displayMargin(change, percent)}</td></tr>;
+            <td>{displayMargin(a, b)}</td></tr>;
         })}</tbody>
       </table></div>
     </section> : <section className="trend-panel" aria-label="OpenIVM Batch 2 statistics">

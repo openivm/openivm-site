@@ -1,7 +1,7 @@
 import type { Row, Run } from '../../data';
 import { epoch, runIdentity } from '../../data.ts';
 import { comparisonSelection, engineTotal } from '../../comparison.ts';
-import type { Comparison } from '../../comparison.ts';
+import type { Comparison, EngineTotal } from '../../comparison.ts';
 import { measurement, timingIndex } from '../../query-metrics.ts';
 import type { Measurement } from '../../query-metrics';
 import type { Family } from '../labels';
@@ -25,7 +25,7 @@ export interface RunRow {
 export interface Snapshot extends TrendData {
   runs: RunRow[];
   states: ReadonlyMap<string, Record<SeriesKey, Measurement>>;
-  totals: ReadonlyMap<string, Measurement>;
+  totals: ReadonlyMap<string, EngineTotal>;
 }
 export const rowSampleKey = (run: RunRow) => run.id;
 export const machineKey = (run: RunRow) => run.ambiguous ? undefined : run.runner_name;
