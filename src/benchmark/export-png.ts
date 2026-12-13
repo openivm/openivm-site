@@ -63,7 +63,7 @@ export async function exportBenchmarkPng(filename: string, href = location.href)
   if (!main) throw new Error('The benchmark page is not ready.');
   const width = document.documentElement.clientWidth;
   const active = document.querySelector<HTMLElement>('.openivm-benchmark[data-active="true"]');
-  const dock = active?.querySelector<HTMLElement>('.transparency-dock-space.is-visible .transparency-dock');
+  const dock = active?.querySelector<HTMLElement>('.transparency-dock');
   const reservedHeight = active?.querySelector('.transparency-dock-space')?.getBoundingClientRect().height ?? 0;
   const height = Math.ceil(main.getBoundingClientRect().bottom + window.scrollY - inactiveHeight - reservedHeight);
   if (width <= 0 || height <= 0 || width > 16_384 || height > 16_384 || width * height > 32_000_000)
