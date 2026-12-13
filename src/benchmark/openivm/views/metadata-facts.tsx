@@ -111,9 +111,10 @@ export function RevisionSummary({ run, collapsed }: { run: RunRow; collapsed: bo
   const repo = run.raw.source_repo ?? url?.split('/').slice(3, 5).join('/');
   const pins = object(run.raw.source_pins_json).data, repos = object(run.raw.source_pin_repos_json).data;
   const availablePins = Object.keys(pinLabels).filter(key => typeof pins?.[key] === 'string');
+  const legacy = run.raw.source_repo == null && run.raw.benchmark_commit_sha == null;
   return collapsed ? revision(run.commit_sha, repo) : <ul class="transparency-dock-revisions" aria-label="Code versions">
-    <li><span class="transparency-dock-repo">Tested commit</span><span class="transparency-dock-subject">{run.ambiguous ? 'Ambiguous run identities' : value(run.raw.subject)}</span>{revision(run.commit_sha, repo)}</li>
-    <li><span class="transparency-dock-repo">Benchmark harness</span><span class="transparency-dock-subject">{value(run.raw.benchmark_repo)}</span>{revision(run.raw.benchmark_commit_sha, run.raw.benchmark_repo)}</li>
+    <li><span class="transparency-dock-repo">{legacy ? 'Benchmark' : 'Tested commit'}</span><span class="transparency-dock-subject">{run.ambiguous ? 'Ambiguous run identities' : value(run.raw.subject)}</span>{revision(run.commit_sha, repo)}</li>
+    {!legacy && <li><span class="transparency-dock-repo">Benchmark harness</span><span class="transparency-dock-subject">{value(run.raw.benchmark_repo)}</span>{revision(run.raw.benchmark_commit_sha, run.raw.benchmark_repo)}</li>}
     <li><span class="transparency-dock-repo">Engine versions</span><code>{value(run.raw.engine_versions_json)}</code></li>
     {availablePins.length ? availablePins.map(key => <li key={key}><span class="transparency-dock-repo">{pinLabels[key]}</span>
       <span class="transparency-dock-subject">{repository(repos?.[key]) ?? 'Repository not recorded'}</span>{revision(pins?.[key], repos?.[key])}</li>)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { openDataset } from './data.ts';
+import { openDataset, runIdentity } from './data.ts';
 import type { Batch, Dataset, Meter, Run } from './data.ts';
 import type { SourceKindHandler } from './render-state';
 import { batchHistory, DAY, date, engineInfo, succeeded } from './metrics.ts';
@@ -161,11 +161,12 @@ export default function App({ customSource, chooseSource, onSourceKind }: {
   const engines = useMemo(() => [...new Set(observed.map(row => row.engine))], [observed]);
   const overviewHistory = page === 'Overview' ? batchHistory(inWindow, batches, matches, q.trim().toLowerCase()) : undefined;
   const selectedBatch = [1, 2, 3].includes(Number(filters.get('batch'))) ? Number(filters.get('batch')) : 2;
-  const scopedRuns = new Map(inWindow.map(run => [run.commit_sha, run]));
-  const scopedBatches = observed.filter(row => scopedRuns.has(row.commit_sha) && matches(row.engine, scopedRuns.get(row.commit_sha)));
-  const count = overviewHistory?.domain.length ?? new Set(scopedBatches.map(row => row.commit_sha)).size;
+  const scopedRuns = new Map(inWindow.map(run => [runIdentity(run), run]));
+  const scopedBatches = observed.filter(row => scopedRuns.has(runIdentity(row)) && matches(row.engine, scopedRuns.get(runIdentity(row))));
+  const count = overviewHistory?.domain.length ?? new Set(scopedBatches.map(runIdentity)).size;
   const engineCount = overviewHistory?.engines.length ?? new Set(scopedBatches.map(row => row.engine)).size;
-  const commit = runs.find(r => r.commit_sha === selected);
+  const legacyMatches = runs.filter(run => run.commit_sha === selected);
+  const commit = runs.find(run => runIdentity(run) === selected) ?? (legacyMatches.length === 1 ? legacyMatches[0] : undefined);
   const nav = (name: string, change?: Record<string, string>) => href(pageNames.find(p => p.toLowerCase() === name) ?? 'Overview', filters, change);
   const remove = (key: string) => setFilter(page, filters, { [key]: '' });
   return <div class="benchmark-app">
@@ -203,6 +204,7 @@ export default function App({ customSource, chooseSource, onSourceKind }: {
         {page === 'Data' ? <DataSource source={source} dataset={dataset} meter={meter} runs={runs} loading={!loaded && !error} error={error}
           choose={choose} reset={() => choose()} canReset={customSource !== undefined} />
           : error ? <section class="panel state" role="alert"><h2>{error.startsWith('No published runs') ? 'No published runs' : 'Cannot load the dataset'}</h2><p>{error}</p><div class="state-actions"><button class="control" onClick={() => retry(n => n + 1)}>Reload dataset</button><a class="control" href={nav('data')}>Change data source</a></div></section>
+          : selected && !commit && legacyMatches.length > 1 ? <section class="panel state" role="alert"><h2>Ambiguous commit selection</h2><p>This SHA has multiple executions. Select a specific run from the overview.</p><a href={nav('overview', { commit: '' })}>Choose a run</a></section>
           : !loaded ? <section class="panel state" role="status"><h2>Loading benchmark history</h2><p>Reading Parquet metadata and recent engine batches.</p></section>
           : !latest || !batches.length ? <section class="panel state"><h2>No published runs</h2><p>The Parquet file has no engine results to display.</p></section>
           : <>
@@ -211,7 +213,7 @@ export default function App({ customSource, chooseSource, onSourceKind }: {
               {engine && <button class="filter-chip" onClick={() => remove('engine')}>{engineInfo(engine)[0]} ×</button>}</div>
             {page === 'Overview' && <>
               {commit && <div class="selection"><Icon name="Commits" /><code>{commit.commit_sha.slice(0, 7)}</code><strong>{commit.subject}</strong><span>{stamp(commit.committed_at)}</span><button onClick={() => setFilter(page, filters, { commit: '', batch: '' })} aria-label="Clear selected commit">×</button></div>}
-              {overviewHistory?.domain.length ? <BatchOverview key={`${engine}:${from}:${q}`} history={overviewHistory} chosen={selected ?? null} chosenBatch={selectedBatch}
+              {overviewHistory?.domain.length ? <BatchOverview key={`${engine}:${from}:${q}`} history={overviewHistory} chosen={commit ? runIdentity(commit) : null} chosenBatch={selectedBatch}
                 select={(sha, batch) => setFilter(page, filters, { commit: sha, batch: String(batch) })}
                 detail={(sha, batch) => href('Commits', filters, { commit: sha, batch: String(batch), q: '' })} />
                 : <section class="panel state"><h2>No matching commits</h2><p>Clear the search or filters to see more commits.</p></section>}

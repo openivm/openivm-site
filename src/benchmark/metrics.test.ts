@@ -69,3 +69,13 @@ test('refresh baseline excludes current, other-workload, and incomplete batches'
   assert.equal(last.delta, 100);
   assert.equal(findings(runs, rows, '6')[0]?.level, 'High');
 });
+
+test('All views keep repeated executions of one SHA separate from legacy rows', () => {
+  const run: Run = { commit_sha: 'a', committed_at: 1, subject: '', branch: 'main', workload: 'standard' };
+  const runs = [run, { ...run, execution_id: '42.1.sf100' }, { ...run, execution_id: '42.2.sf100' }];
+  const rows: Batch[] = runs.flatMap((run, index) => [1, 2, 3].map(batch => ({
+    ...run, engine: 'spark', batch, status: 'succeeded', duration_s: (index + 1) * 10 + batch,
+  })));
+  assert.deepEqual(batchHistory(runs, rows, () => true, '').charts[1].series[0].durations, [12, 22, 32]);
+  assert.deepEqual(summarize(runs, rows)[0].points.map(point => point.value), [25, 45, 65]);
+});

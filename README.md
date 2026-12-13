@@ -101,6 +101,70 @@ Run `npm run fixture` to generate ignored synthetic datasets in `.benchmark-fixt
 `one-commit.parquet`, `incompatible.parquet`, and `sf100-failures.parquet` with the strong ETags required by the reader. `npm test`
 regenerates these fixtures before running the dashboard tests. They are for local development only.
 
+### Paired Spark PR comparisons
+
+The additive 1.1 contract also accepts `ivmbench.kind=paired-comparison`: exactly two measured Spark OpenIVM
+executions, main then PR, in one Parquet file. Open these files directly, without uploading them to the website:
+
+```text
+https://openivm.org/benchmark/?data=<URL-encoded public Parquet URL>#openivm/overview?sf=100&role=main
+https://openivm.org/benchmark/?data=<URL-encoded public Parquet URL>#openivm/overview?sf=100&role=pr
+```
+
+`?data=` is in the document query; `role` and `sf` are in the hash query. Navigation, Data, reload and
+copyable links retain that context. A paired file automatically uses the OpenIVM view; it never creates
+vanilla-Spark rows. Both main and PR remain visible, including when their tested SHAs are identical.
+All run-owned sections use `execution_id` when present, with SHA fallback only for legacy NULL identities.
+Legacy SHA links resolve only when unambiguous. Per-model matches use exact `model_id` and batch.
+
+The paired matrices, mini histories and query heatmap compare against **main**, not a history median.
+E2E is the sum of successful engine Batches 1, 2 and 3, not workflow elapsed time or summed model time.
+All raw deltas remain visible. Display signals require **more than 15% AND 1 second per query**, or
+**more than 15% AND 5 seconds for E2E**. These single-pass margins are not statistical confidence and
+do not gate CI. Failed/missing observations and zero-reference percentages remain explicit.
+
+Run metadata shows recorded job/runner identity, host capacity, configured limits, runtime versions,
+native source pins, input/config hashes, artifacts and execution protocol. Native commit links use
+`source_pin_repos_json`; an unrecorded repository is not guessed. `validation_status=not_run` means
+**parity validation not run**. Optional missing metadata stays unavailable. The recorded renderer pin
+is informational: an older file remains valid on a newer website.
+
+#### Pinned CI rendering
+
+The site owns the reusable renderer; callers must pin a clean site checkout, install Node 22+ dependencies
+and Chromium, build it, then serve that exact build at an allowed CORS origin:
+
+```sh
+npm ci
+npx playwright install --with-deps chromium
+npm run build
+npm run preview -- --host 127.0.0.1 --port 4175 --strictPort
+```
+
+In another process, invoke once for each role, with the corresponding execution ID and tested Spark SHA.
+Keep output files outside the checkout:
+
+```sh
+node tools/render-benchmark.mjs \
+  --url 'http://127.0.0.1:4175/benchmark/?data=<encoded-public-parquet>#openivm/overview?sf=100&role=main' \
+  --expected-role main \
+  --expected-execution-id '<workflow-run>.<attempt>.main' \
+  --expected-sha '<full-tested-Spark-main-SHA>' \
+  --expected-parquet-sha256 '<64-hex-SHA256-without-prefix>' \
+  --output /tmp/benchmark-main.png \
+  --receipt /tmp/benchmark-main.json
+```
+
+The renderer hashes the public Parquet, verifies its strong ETag against browser range reads, waits for
+the selected role/execution/SHA, and clicks the genuine **Export to PNG** button. It validates the actual
+download, selected state and serving build before writing output. `.benchmark-shell` exposes
+`data-benchmark-status=ready`, `data-benchmark-role`, `data-benchmark-execution-id`, `data-benchmark-sha`,
+`data-benchmark-comparison-id`, `data-benchmark-etag` and `data-benchmark-renderer-sha`.
+The receipt contains `role`, `execution_id`, `sha`, `comparison_id`, `parquet_etag`, `parquet_sha256`,
+`png_sha256`, `width`, `height` and the actual `renderer_commit_sha`. A stale build, wrong role, changed
+source, failed asset or malformed download fails rendering rather than publishing a success-shaped image.
+Only CI rendering requires the actual build to equal the pinned checkout; ordinary viewing does not.
+
 ## Layout
 
 ```

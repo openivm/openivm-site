@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { asyncBufferFromFile, parquetMetadataAsync } from 'hyparquet';
-import { readFile } from 'node:fs/promises';
-import { epoch, openDataset, parquetLayout, planGroups, validate } from './data.ts';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { epoch, openDataset, parquetLayout, planGroups, runFilter, validate } from './data.ts';
+import type { Run } from './data.ts';
+import { writeDashboard } from '../../tools/dashboard-parquet.mjs';
 
 const read = async (name: string) => parquetMetadataAsync(await asyncBufferFromFile(`.benchmark-fixtures/${name}`));
 
@@ -62,4 +66,27 @@ test('Parquet map counts compressed data, not index or footer gaps', async () =>
   assert.equal(batch.bytes, group.columns.reduce((sum,c) => sum + Number(c.meta_data?.total_compressed_size ?? 0), 0));
   assert.ok(batch.spans.every(span => span.end <= layout.footer.start));
   assert.equal(layout.footer.end, file.byteLength);
+});
+
+test('projected reads preserve execution identity and isolate all sections including legacy NULLs', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'openivm-execution-reader-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const legacy = await openDataset(new File([await readFile('.benchmark-fixtures/one-commit.parquet')], 'legacy.parquet'), () => {});
+  const sections = [...legacy.report.panels];
+  const snapshots = await Promise.all([null, '42.1.main', '42.1.pr'].map(async execution_id => Object.fromEntries(
+    await Promise.all(sections.map(async section => [section, (await legacy.read(section)).map(row => ({
+      ...row, execution_id, comparison_role: execution_id?.endsWith('.main') ? 'main' : execution_id ? 'pr' : null,
+    }))])),
+  )));
+  const filename = join(folder, 'executions.parquet');
+  writeDashboard(filename, snapshots, { dataset: 'synthetic', generatedAt: '2026-12-01T00:00:00Z', workload: 'standard' });
+  const data = await openDataset(new File([await readFile(filename)], 'executions.parquet'), () => {});
+  const runs = await data.read('run') as Run[];
+  assert.equal(new Set(runs.map(run => run.commit_sha)).size, 1);
+  for (const run of runs) for (const section of sections) {
+    const rows = await data.read(section, runFilter(run), ['status']);
+    assert.equal(rows.length, (await legacy.read(section)).length);
+    assert.ok(rows.every(row => row.execution_id === run.execution_id && row.comparison_role === run.comparison_role));
+    if (section === 'model') assert.ok(rows.every(row => !Object.hasOwn(row, 'model_name')));
+  }
 });

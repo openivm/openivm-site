@@ -9,7 +9,7 @@ export type Run = Row & { commit_sha: string; committed_at: number; subject: str
 export type Batch = Row & { commit_sha: string; committed_at: number; engine: string; batch: number; duration_s: number | null };
 export interface ByteRange { start: number; end: number }
 export interface Meter { bytes: number; requests: number; size: number; ranges?: ByteRange[] }
-export interface DatasetFilter { since?: number; at?: number; sha?: string; executionId?: string }
+export interface DatasetFilter { since?: number; at?: number; sha?: string; executionId?: string | null }
 const sections = Object.keys(contract.sections) as Section[];
 const eager: Section[] = ['run', 'engine_batch'];
 const fields = (section: Section) => ({ ...contract.common, ...contract.sections[section] });
@@ -17,6 +17,9 @@ const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
 const optionalFields = (section: Section) => ({ ...contract.optional.common,
   ...(section === 'run' || section === 'engine_batch' ? contract.optional[section] : {}) });
 export const runIdentity = (row: Row): string => row.execution_id == null ? String(row.commit_sha) : `execution:${row.execution_id}`;
+export const runFilter = (run: Run): DatasetFilter => ({
+  at: run.committed_at, sha: run.commit_sha, executionId: typeof run.execution_id === 'string' ? run.execution_id : null,
+});
 
 export function epoch(value: unknown): number {
   const n = value instanceof Date ? value.getTime() : typeof value === 'number' || typeof value === 'bigint' ? Number(value) : NaN;
@@ -193,7 +196,7 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
       }));
       for (const row of blocks.flat()) {
         if (row.section !== section || (filter.sha && row.commit_sha !== filter.sha)
-          || (filter.executionId && row.execution_id !== filter.executionId)) continue;
+          || (filter.executionId === null ? row.execution_id != null : filter.executionId !== undefined && row.execution_id !== filter.executionId)) continue;
         if ((row.execution_id != null || report.kind === 'paired-comparison')
           && (typeof row.execution_id !== 'string' || !row.execution_id.trim()))
           throw new Error(`Schema mismatch: invalid execution identity in ${section}.`);

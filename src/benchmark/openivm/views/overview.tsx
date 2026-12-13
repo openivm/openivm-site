@@ -149,7 +149,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
   const firstLabel = `${paired ? 'Main · ' : ''}${phaseLabels[firstPhase]}`;
   const secondLabel = `${paired ? 'PR · ' : ''}${phaseLabels[secondPhase]}`;
 
-  const current = data.models.filter(model => model.samples.has(selected));
+  const current = data.models.filter(model => paired ? model.samples.has(paired.main) || model.samples.has(paired.pr) : model.samples.has(selected));
   const materials = [...new Set(current.flatMap(model =>
     Object.values(model.samples.get(selected) ?? {}).flatMap(sample => sample.kind ? [sample.kind] : [])))].sort();
   const filterMaterial = materials.includes(material) ? material : '';

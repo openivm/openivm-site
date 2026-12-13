@@ -1,4 +1,5 @@
 import type { Run } from './data.ts';
+import { runIdentity } from './data.ts';
 import { date, engineInfo, median, seconds, signed } from './metrics.ts';
 import type { batchHistory } from './metrics.ts';
 import { EngineIcon } from './engine-icon.tsx';
@@ -36,12 +37,12 @@ export function AlignedHeatmap({ history, width, batch, combined, setCombined, s
   });
   return <section class="panel aligned-heatmap">
     <div class="panel-head"><div class="panel-title"><h2>{combined ? 'Batches 2 + 3' : `Batch ${batch}`} by commit</h2><span class="muted">{combined ? 'Combined refresh wall time' : 'Batch wall time'} · % vs trailing median</span></div>
-      <div class="segments small" aria-label="Heatmap batch">{[1, 2, 3].map(n => <button key={n} aria-pressed={!combined && n === batch} onClick={() => { setCombined(false); select(selected ?? domain.at(-1)!.commit_sha, n); }}>Batch {n}</button>)}<button aria-pressed={combined} onClick={() => setCombined(true)}>2 + 3</button></div>
+      <div class="segments small" aria-label="Heatmap batch">{[1, 2, 3].map(n => <button key={n} aria-pressed={!combined && n === batch} onClick={() => { setCombined(false); select(selected ?? runIdentity(domain.at(-1)!), n); }}>Batch {n}</button>)}<button aria-pressed={combined} onClick={() => setCombined(true)}>2 + 3</button></div>
     </div>
     <div class="aligned-heat-viewport">
       <table class="heat aligned-heat-table" aria-label="Commit-aligned batch timing heatmap"
         style={{ width: `${plotWidth}px`, marginLeft: `${plotEdges.left}px`, '--column-width': `${columnWidth}px`, '--point-spacing': `${spacing}px` }}>
-        <thead><tr>{domain.map((run, i) => <th key={run.commit_sha} scope="col" style={position(i)} title={`${run.commit_sha} · ${date(run.committed_at)}`}><span class={ticks.includes(i) ? '' : 'aligned-sr'}>{run.commit_sha.slice(0, 7)}</span></th>)}</tr></thead>
+        <thead><tr>{domain.map((run, i) => <th key={runIdentity(run)} scope="col" style={position(i)} title={`${run.commit_sha} · ${date(run.committed_at)}${run.execution_id ? ` · ${run.execution_id}` : ''}`}><span class={ticks.includes(i) ? '' : 'aligned-sr'}>{run.commit_sha.slice(0, 7)}</span></th>)}</tr></thead>
         {rows.map(({ engine, values, failures, cells }) => {
           const [name, , color, dashed] = engineInfo(engine);
           const measured = values.filter((v): v is number => v !== undefined);
@@ -60,10 +61,10 @@ export function AlignedHeatmap({ history, width, batch, combined, setCombined, s
               const edge = domain.length > 1 && (i === 0 || i === domain.length - 1);
               const available = Math.min(60, spacing - 2) / (edge ? 2 : 1);
               const showLabel = available >= Math.max(20, label.length * 7.2 + 4);
-              return <td key={run.commit_sha} data-commit={run.commit_sha} data-batch={combined ? 'combined' : batch} style={position(i)}>
-                <button class={`heat-cell ${tone}${selected === run.commit_sha ? ' selected' : ''}`} title={detail} aria-label={detail} aria-pressed={selected === run.commit_sha}
+              return <td key={runIdentity(run)} data-commit={runIdentity(run)} data-batch={combined ? 'combined' : batch} style={position(i)}>
+                <button class={`heat-cell ${tone}${selected === runIdentity(run) ? ' selected' : ''}`} title={detail} aria-label={detail} aria-pressed={selected === runIdentity(run)}
                   style={{ '--strength': `${delta === undefined ? 0 : Math.min(35, 7 + Math.abs(delta) * .55)}%`, clipPath: edgeClip(i) }}
-                  onClick={() => select(run.commit_sha, batch)} onKeyDown={event => {
+                  onClick={() => select(runIdentity(run), batch)} onKeyDown={event => {
                     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                       event.preventDefault();
                       const cell = event.currentTarget.parentElement;
@@ -73,7 +74,7 @@ export function AlignedHeatmap({ history, width, batch, combined, setCombined, s
                   }}>{showLabel && <span class="heat-delta" data-direction={direction} aria-hidden="true" style={edge ? { transform: `translateX(${i === 0 ? '50%' : '-50%'})` } : undefined}>{label}</span>}</button>
                 {current !== undefined && <svg class="aligned-cell-trend" style={{ clipPath: edgeClip(i) }} viewBox="0 0 100 31" preserveAspectRatio="none" aria-hidden="true">
                   <path d={path} fill="none" stroke={color} stroke-width="1.5" stroke-dasharray={dashed ? '4 2' : undefined} vector-effect="non-scaling-stroke" />
-                  <line class="aligned-heat-point" data-commit={run.commit_sha} x1="50" x2="50" y1={current} y2={current + .01} stroke={color} stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+                  <line class="aligned-heat-point" data-commit={runIdentity(run)} x1="50" x2="50" y1={current} y2={current + .01} stroke={color} stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke" />
                 </svg>}
               </td>;
             })}</tr>

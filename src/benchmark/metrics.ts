@@ -1,4 +1,5 @@
 import type { Batch, Row, Run } from './data.ts';
+import { runIdentity } from './data.ts';
 
 export const succeeded = (row: Row | undefined) => row?.status === 'succeeded' || row?.status === 'success';
 export function batchDuration(row: Row | undefined) {
@@ -23,18 +24,18 @@ export function batchInsertPercent(run: Run, batch: number): number | undefined 
 }
 
 export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: string, run: Run) => boolean, query: string) {
-  const commits = new Map(runs.map(run => [run.commit_sha, run]));
+  const commits = new Map(runs.map(run => [runIdentity(run), run]));
   const matched = new Set<string>();
   const results = new Map<string, Batch>();
   const engines = new Set<string>();
   for (const row of rows) {
-    const run = commits.get(row.commit_sha);
+    const run = commits.get(runIdentity(row));
     if (!run || (!succeeded(row) && row.status !== 'failed') || !matches(row.engine, run)) continue;
-    matched.add(run.commit_sha);
+    matched.add(runIdentity(run));
     engines.add(row.engine);
-    results.set(`${row.commit_sha}:${row.batch}:${row.engine}`, row);
+    results.set(`${runIdentity(row)}:${row.batch}:${row.engine}`, row);
   }
-  const domain = runs.filter(run => !query || matched.has(run.commit_sha)
+  const domain = runs.filter(run => !query || matched.has(runIdentity(run))
     || `${run.commit_sha} ${run.subject} ${run.branch}`.toLowerCase().includes(query))
     .sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha));
   return {
@@ -44,7 +45,7 @@ export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: strin
       batch,
       insert: domain.map(run => batchInsertPercent(run, batch)),
       series: [...engines].map(engine => {
-        const rows = domain.map(run => results.get(`${run.commit_sha}:${batch}:${engine}`));
+        const rows = domain.map(run => results.get(`${runIdentity(run)}:${batch}:${engine}`));
         return { engine, durations: rows.map(batchDuration), failures: rows.map(failureMessage) };
       }),
     })),
@@ -108,9 +109,9 @@ export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'ref
   for (const row of batches) {
     if (!succeeded(row)) continue;
     ids.add(row.engine);
-    const engines = byCommit.get(row.commit_sha) ?? new Map<string, Batch[]>();
+    const engines = byCommit.get(runIdentity(row)) ?? new Map<string, Batch[]>();
     engines.set(row.engine, [...(engines.get(row.engine) ?? []), row]);
-    byCommit.set(row.commit_sha, engines);
+    byCommit.set(runIdentity(row), engines);
   }
   const ordered = [...Object.keys(palette).filter(id => ids.has(id)), ...[...ids].filter(id => !Object.hasOwn(palette, id)).sort()];
   const sorted = [...runs].sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha));
@@ -120,7 +121,7 @@ export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'ref
       const history = histories.get(run.workload) ?? [];
       const values = history.filter(finite);
       const expected = values.length >= 3 ? median(values) : undefined;
-      const value = measures[measure].extract(byCommit.get(run.commit_sha)?.get(engine) ?? []);
+      const value = measures[measure].extract(byCommit.get(runIdentity(run))?.get(engine) ?? []);
       histories.set(run.workload, [...history.slice(-9), value]);
       return value === undefined ? [] : [{ run, value, expected, delta: expected ? 100 * (value / expected - 1) : undefined }];
     });
@@ -137,17 +138,17 @@ export function findingsTimeline(runs: Run[], batches: Batch[], selected: Set<st
   const found = new Map<string, Finding[]>();
   for (const key of Object.keys(measures) as Measure[]) for (const {engine,points} of summarize(runs,batches,key)) points.forEach((point,i) => {
     const { threshold, title, unit } = measures[key];
-    if (!selected.has(point.run.commit_sha) || point.delta === undefined || Math.abs(point.delta) < threshold * 100 || point.expected === undefined) return;
+    if (!selected.has(runIdentity(point.run)) || point.delta === undefined || Math.abs(point.delta) < threshold * 100 || point.expected === undefined) return;
     const worsening = key === 'coverage' ? point.delta < 0 : point.delta > 0;
     const level = worsening ? Math.abs(point.delta) >= 25 || key === 'coverage' ? 'High' : 'Watch' : 'Gain';
     const verb = key === 'coverage' || key === 'storage' || key === 'memory'
       ? point.delta > 0 ? ' increased' : ' decreased' : point.delta > 0 ? ' slower' : ' faster';
-    const list = found.get(point.run.commit_sha) ?? [];
+    const list = found.get(runIdentity(point.run)) ?? [];
     list.push({
       engine, title: title + verb, level, point, trace: points.slice(Math.max(0,i-14),i+1),
       context: `${signalValue(point.value, unit)} vs ${signalValue(point.expected, unit)} trailing median`,
     });
-    found.set(point.run.commit_sha,list);
+    found.set(runIdentity(point.run),list);
   });
   for (const list of found.values()) list.sort((a,b)=>weight[b.level]-weight[a.level]||Math.abs(b.point.delta??0)-Math.abs(a.point.delta??0));
   return found;
