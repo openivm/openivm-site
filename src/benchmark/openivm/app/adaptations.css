@@ -5,7 +5,6 @@
 .filters .field select { max-width: min(330px, 100%); }
 .filters .segmented button:has(.family-icon) { display: inline-flex; align-items: center; gap: 6px; }
 .family-icon { width: 15px; height: 15px; object-fit: contain; filter: brightness(0) invert(1); }
-&[data-theme="light"] .family-icon { filter: brightness(0); }
 .overview-run-line code, .trend-heading h1 { overflow-wrap: anywhere; }
 .transparency-dock-revisions code { overflow-wrap: anywhere; }
 .footer { flex-wrap: wrap; }

@@ -74,8 +74,6 @@ code { font-family: ui-monospace, "Cascadia Mono", monospace; }
 .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
 .bar-inner { display: flex; align-items: stretch; justify-content: space-between; gap: 1rem; min-height: 66px; }
 .brand { display: flex; align-items: center; gap: .65rem; color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap; }
-.theme-toggle { align-self: center; padding: .45rem .65rem; border: 1px solid var(--line); border-radius: 5px; color: var(--ink); background: var(--field); font-size: .82rem; white-space: nowrap; }
-.theme-toggle:hover { background: var(--soft); }
 .brand svg { width: 30px; height: 30px; stroke: var(--blue); stroke-width: 1.55; stroke-linejoin: round; stroke-linecap: round; fill: none; }
 .brand span { font-size: .77rem; color: var(--muted); border-left: 1px solid var(--line); padding-left: .65rem; font-weight: 500; }
 nav { display: flex; gap: 1.2rem; }

@@ -22,7 +22,6 @@ export default function App({ active, customSource }: { active: boolean; customS
   const [route, setRoute] = useState(readLocation);
   const { page, params, segments } = route;
   const [revision, setRevision] = useState(0);
-  const [theme, setTheme] = useState(() => localStorage.getItem('openivm-engines-theme') ?? 'dark');
   const [result, setResult] = useState<{ request: object; data?: Loaded; error?: string }>();
   const [meter, setMeter] = useState<Meter>({ bytes: 0, size: 0, requests: 0 });
   const sf = params.get('sf') === '100' ? 100 : 10;
@@ -35,7 +34,6 @@ export default function App({ active, customSource }: { active: boolean; customS
   const overview = page === 'overview', commitPage = page === 'commit';
   const trend = ['heatmap', 'project', 'query'].includes(page);
   const showDock = overview || commitPage;
-  const dark = theme !== 'light';
   useEffect(() => {
     const update = () => { if (location.hash.startsWith('#openivm/')) setRoute(readLocation()); };
     window.addEventListener('hashchange', update); window.addEventListener('popstate', update);
@@ -103,12 +101,11 @@ export default function App({ active, customSource }: { active: boolean; customS
   const title = overview ? 'Performance by commit' : commitPage ? 'Commit detail' : page === 'query' ? 'Query performance' : page === 'project' ? 'Project performance' : 'Query performance over time';
   const description = overview ? 'Select a run to inspect its timings, runner, and code versions.' : commitPage ? 'Inspect the recorded model and batch timings for a benchmark commit.' : 'Explore model timings across commits, workloads, and input scale factors.';
   const sourceHref = `#data?view=openivm${sf === 100 ? '&scale=100' : ''}`;
-  return <FamilyContext.Provider value={family}><div class="openivm-benchmark" data-active={active} data-theme={dark ? 'dark' : 'light'} inert={!active} aria-hidden={!active}>
+  return <FamilyContext.Provider value={family}><div class="openivm-benchmark" data-active={active} data-theme="dark" inert={!active} aria-hidden={!active}>
     <a class="skip-link" href="#benchmark-content" onClick={event => { event.preventDefault(); document.getElementById('benchmark-content')?.focus(); }}>Skip to benchmark</a>
     <div class="frame" id="benchmark-content" tabIndex={-1}>
       <div class="page-head"><div><div class="eyebrow">PERFORMANCE TELEMETRY · OPENIVM ENGINES</div><h1>{title}</h1><p>{description}</p></div>
         <div class="source-labels"><span class="pill"><i class={`dot ${data ? 'online' : ''}`} />{data ? data.dataset.report.dataset === 'synthetic' ? 'Synthetic fixture' : custom ? 'Custom history' : 'Published history' : current?.error ? 'No published history' : 'Connecting'}</span>
-          <button type="button" class="theme-toggle" onClick={() => { const next = dark ? 'light' : 'dark'; localStorage.setItem('openivm-engines-theme', next); setTheme(next); }}>{dark ? 'Light theme' : 'Dark theme'}</button>
         </div>
       </div>
       <section class={`panel filters${overview ? ' filters-overview' : ''}`} aria-label="Benchmark filters">
