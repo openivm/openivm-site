@@ -19,7 +19,9 @@ function ExportPngButton({ route, identity }: { route: ReturnType<typeof benchma
     try {
       const { exportBenchmarkPng } = await import('./export-png');
       const view = `${route.area}-${route.page || 'sources'}`.replace(/[^a-z0-9-]+/gi, '-');
-      const selected = identity?.role && identity.sha ? `-${identity.role}-${identity.sha.slice(0, 12)}` : '';
+      const selected = identity?.view === 'diff' && identity.a && identity.b
+        ? `-a-${identity.a.sha.slice(0, 12)}-b-${identity.b.sha.slice(0, 12)}`
+        : identity?.role && identity.sha ? `-${identity.role}-${identity.sha.slice(0, 12)}` : '';
       await exportBenchmarkPng(`openivm-benchmark-${view}-sf${route.scale}${selected}-${new Date().toISOString().slice(0, 10)}.png`, href);
     } catch (cause) {
       setError(`PNG export failed. ${cause instanceof Error ? cause.message : 'The browser could not capture this view.'}`);
@@ -110,6 +112,9 @@ export default function Benchmark() {
   const dataParams = new URLSearchParams(tabParams);
   dataParams.set('view', selected);
   return <div class="benchmark-shell" data-benchmark-status={render?.status ?? (route.area === 'openivm' ? 'loading' : undefined)}
+    data-benchmark-view={render?.view}
+    data-benchmark-a-role={render?.a?.role} data-benchmark-a-execution-id={render?.a?.executionId} data-benchmark-a-sha={render?.a?.sha}
+    data-benchmark-b-role={render?.b?.role} data-benchmark-b-execution-id={render?.b?.executionId} data-benchmark-b-sha={render?.b?.sha}
     data-benchmark-role={render?.role} data-benchmark-execution-id={render?.executionId} data-benchmark-sha={render?.sha}
     data-benchmark-comparison-id={render?.comparisonId} data-benchmark-etag={render?.etag ?? undefined}
     data-benchmark-renderer-sha={import.meta.env.PUBLIC_SITE_COMMIT}>

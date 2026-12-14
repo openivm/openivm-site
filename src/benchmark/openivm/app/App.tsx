@@ -209,8 +209,11 @@ export default function App({ active, customSource, extraSources, onRenderState 
   };
   useEffect(() => {
     if (!active) return;
+    const identity = (selected?: Run) => selected && typeof selected.comparison_role === 'string' && typeof selected.execution_id === 'string'
+      ? { role: selected.comparison_role, executionId: selected.execution_id, sha: selected.commit_sha } : undefined;
     onRenderState?.({
       source: customSource, hash: location.hash, status: !current ? 'loading' : current.error || (diffPage ? !runA || !runB : !run) ? 'error' : 'ready',
+      view: page, a: diffPage ? identity(runA) : undefined, b: diffPage ? identity(runB) : undefined,
       kind: data?.dataset.report.kind,
       role: comparison && (run?.raw.comparison_role === 'main' || run?.raw.comparison_role === 'pr') ? run.raw.comparison_role : undefined,
       executionId: typeof run?.raw.execution_id === 'string' ? run.raw.execution_id : undefined,

@@ -2,6 +2,9 @@ export interface BenchmarkRenderState {
   source?: string | File;
   hash: string;
   status: 'loading' | 'ready' | 'error';
+  view?: string;
+  a?: { role: string; executionId: string; sha: string };
+  b?: { role: string; executionId: string; sha: string };
   kind?: string;
   role?: 'main' | 'pr';
   executionId?: string;
