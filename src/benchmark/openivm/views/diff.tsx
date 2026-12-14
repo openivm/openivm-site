@@ -388,6 +388,7 @@ function Provenance({ a, b, engine, pairedRun, describe, files }: { a: Run; b: R
 }
 
 export function DiffView({ runs, batches, models, engine, engineLabel, a, b, candidates, describe, pairedRun, files, params, setParams }: DiffProps) {
+  const compact = params.get('layout') === 'compact';
   const [hover, setHover] = useState<Hover>();
   const [ref, width] = useWidth<HTMLDivElement>();
   const diff = useMemo(() => a && b ? runDiff(runs, batches, models, a, b, engine) : undefined, [runs, batches, models, a, b, engine]);
@@ -472,9 +473,9 @@ export function DiffView({ runs, batches, models, engine, engineLabel, a, b, can
           {!diff.queries.length && <p class="status">Model timings: {unavailable}</p>}
         </div>
       </section>
-      <QueryTable queries={diff.queries} hover={hover} setHover={setHover} pin={pin} setPin={key => set({ pin: key })} only={only}
-        setOnly={direction => set({ only: direction })} batches={diff.batches.filter(batch => diff.queries.some(move => move.batch === batch))} />
-      {a && b && <Provenance a={a} b={b} engine={engine} pairedRun={pairedRun} describe={describe} files={files} />}
+      {!compact && <QueryTable queries={diff.queries} hover={hover} setHover={setHover} pin={pin} setPin={key => set({ pin: key })} only={only}
+        setOnly={direction => set({ only: direction })} batches={diff.batches.filter(batch => diff.queries.some(move => move.batch === batch))} />}
+      {!compact && a && b && <Provenance a={a} b={b} engine={engine} pairedRun={pairedRun} describe={describe} files={files} />}
     </>}
   </div>;
 }

@@ -213,7 +213,8 @@ export default function App({ active, customSource, extraSources, onRenderState 
       ? { role: selected.comparison_role, executionId: selected.execution_id, sha: selected.commit_sha } : undefined;
     onRenderState?.({
       source: customSource, hash: location.hash, status: !current ? 'loading' : current.error || (diffPage ? !runA || !runB : !run) ? 'error' : 'ready',
-      view: page, a: diffPage ? identity(runA) : undefined, b: diffPage ? identity(runB) : undefined,
+      view: page, layout: diffPage ? params.get('layout') === 'compact' ? 'compact' : 'full' : undefined,
+      a: diffPage ? identity(runA) : undefined, b: diffPage ? identity(runB) : undefined,
       kind: data?.dataset.report.kind,
       role: comparison && (run?.raw.comparison_role === 'main' || run?.raw.comparison_role === 'pr') ? run.raw.comparison_role : undefined,
       executionId: typeof run?.raw.execution_id === 'string' ? run.raw.execution_id : undefined,
@@ -229,7 +230,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
   const sourceHref = `#data?${sourceParams}`;
   return <FamilyContext.Provider value={family}><div class="openivm-benchmark" data-active={active} data-theme="dark" inert={!active} aria-hidden={!active}>
     <a class="skip-link" href="#benchmark-content" onClick={event => { event.preventDefault(); document.getElementById('benchmark-content')?.focus(); }}>Skip to benchmark</a>
-    <div class="frame" id="benchmark-content" tabIndex={-1}>
+    <div class={`frame${diffPage && params.get('layout') === 'compact' ? ' diff-compact' : ''}`} id="benchmark-content" tabIndex={-1}>
       <div class="page-head"><div><div class="eyebrow">PERFORMANCE TELEMETRY · OPENIVM ENGINES</div><h1>{title}</h1><p>{description}</p></div>
         <div class="source-labels"><span class="pill"><i class={`dot ${data ? 'online' : ''}`} />{data ? data.dataset.report.dataset === 'synthetic' ? 'Synthetic fixture' : multi ? `${data.files.length} Parquet files` : comparison ? 'Main / PR comparison' : custom ? 'Custom history' : 'Published history' : current?.error ? 'No published history' : 'Connecting'}</span>
           {comparison && selected && !diffPage && <span class="pill">{selected.label} · <code>{selected.sha.slice(0, 7)}</code></span>}

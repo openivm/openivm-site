@@ -12,7 +12,7 @@ const flags = {
   'expected-parquet-sha256': 'd'.repeat(64), output: '/tmp/diff.png', receipt: '/tmp/diff.json',
 };
 const state = {
-  status: 'ready', view: 'diff', 'a-role': 'main', 'a-execution-id': '42.1.main', 'a-sha': main,
+  status: 'ready', view: 'diff', layout: 'full', 'a-role': 'main', 'a-execution-id': '42.1.main', 'a-sha': main,
   'b-role': 'pr', 'b-execution-id': '42.1.pr', 'b-sha': pr, 'comparison-id': '42.1', etag, 'renderer-sha': renderer,
 };
 
@@ -29,6 +29,16 @@ test('diff attests both selected executions, including distinct runs of the same
   ]) {
     assert.throws(() => verifyIdentity(request, { ...state, [field]: value }, flags.url, etag, renderer), undefined, field);
   }
+});
+
+test('compact diff scope must agree in CLI, route and native selection', () => {
+  const url = flags.url + '&layout=compact';
+  const compact = exportRequest({ ...flags, layout: 'compact', url });
+  verifyIdentity(compact, { ...state, layout: 'compact' }, url, etag, renderer);
+  assert.throws(() => exportRequest({ ...flags, layout: 'compact' }));
+  assert.throws(() => exportRequest({ ...flags, url }));
+  assert.throws(() => exportRequest({ ...flags, layout: 'compact', url: url + '&layout=full' }));
+  assert.throws(() => verifyIdentity(compact, state, url, etag, renderer), /layout/);
 });
 
 test('diff rejects ambiguous selection and route/source changes before or after download', () => {

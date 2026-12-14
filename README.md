@@ -203,8 +203,8 @@ Only CI rendering requires the actual build to equal the pinned checkout; ordina
 For one native main-to-PR diff image, use the same pinned build and Export button:
 
 ```sh
-node tools/render-benchmark.mjs --view diff \
-  --url 'http://127.0.0.1:4175/benchmark/?data=<encoded-public-parquet>#openivm/diff?a=execution%3A<main-execution-id>&b=execution%3A<pr-execution-id>&sf=100' \
+node tools/render-benchmark.mjs --view diff --layout compact \
+  --url 'http://127.0.0.1:4175/benchmark/?data=<encoded-public-parquet>#openivm/diff?a=execution%3A<main-execution-id>&b=execution%3A<pr-execution-id>&sf=100&layout=compact' \
   --expected-main-execution-id '<main-execution-id>' --expected-main-sha '<full-main-SHA>' \
   --expected-pr-execution-id '<pr-execution-id>' --expected-pr-sha '<full-pr-SHA>' \
   --expected-parquet-sha256 '<64-hex-SHA256-without-prefix>' \
@@ -213,11 +213,14 @@ node tools/render-benchmark.mjs --view diff \
 
 Diff export requires one paired Parquet with A explicitly selecting main and B selecting PR. Both selected
 roles, execution IDs and SHAs, the exact route, source, ETag and renderer revision are checked before and
-after download. It captures the actual full diff page, including both movement panels for a two-batch run;
-it never substitutes role images or custom artwork. The shell exposes `data-benchmark-view` and
+after download. `--layout compact` requires `layout=compact` in the URL: the native **Compact diff** link
+selects that same view, with revision cards, E2E and batch bars, ending after all recorded movement panels.
+It omits selection controls, the query table and provenance. The native Export button captures exactly
+that page, not a downstream crop. Omit the layout flag and URL parameter for the existing full-page diff.
+It never substitutes role images or custom artwork. The shell exposes `data-benchmark-view`, `data-benchmark-layout` and
 `data-benchmark-a-role`, `-a-execution-id`, `-a-sha` (likewise `b`) from the selected rows.
 
-The diff receipt has exactly `view: "diff"`, `main_execution_id`, `main_sha`, `pr_execution_id`, `pr_sha`,
+The diff receipt has exactly `view: "diff"`, `layout: "compact" | "full"`, `main_execution_id`, `main_sha`, `pr_execution_id`, `pr_sha`,
 `comparison_id`, `parquet_etag`, `parquet_sha256`, `png_sha256`, `width`, `height`, `renderer_commit_sha`.
 `comparison_id` is the run rows' shared recorded `comparison_id`, also required to match the Parquet
 `ivmbench.comparison_id` metadata when present. It is not derived from SHAs or invented by the renderer.

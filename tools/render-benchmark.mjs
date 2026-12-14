@@ -17,7 +17,7 @@ Overview (default):
   --output <PNG path> --receipt <JSON path>
 
 Native paired diff:
-  --view diff --url <benchmark URL with ?data=... and #openivm/diff?a=execution:<main ID>&b=execution:<PR ID>&sf=100>
+  --view diff [--layout compact] --url <benchmark URL with ?data=... and #openivm/diff?a=execution:<main ID>&b=execution:<PR ID>&sf=100[&layout=compact]>
   --expected-main-execution-id <main ID> --expected-main-sha <full main SHA>
   --expected-pr-execution-id <PR ID> --expected-pr-sha <full PR SHA>
   --expected-parquet-sha256 <artifact SHA256> --output <PNG path> --receipt <JSON path>
@@ -43,6 +43,9 @@ function httpUrl(value, base) {
 export function exportRequest(values) {
   const view = values.view ?? 'overview';
   if (!['overview', 'diff'].includes(view)) throw new Error('--view must be overview or diff.');
+  const layout = values.layout ?? 'full';
+  if (!['full', 'compact'].includes(layout) || (view !== 'diff' && values.layout !== undefined))
+    throw new Error('--layout full|compact is only supported with --view diff.');
   const flags = view === 'diff' ? diffFlags : overviewFlags;
   for (const key of [...required, ...flags]) if (!values[key]?.trim()) throw new Error(`Missing --${key}.\n${usage}`);
   for (const key of view === 'diff' ? overviewFlags : diffFlags)
@@ -61,6 +64,8 @@ export function exportRequest(values) {
   const url = httpUrl(values.url);
   const route = new URLSearchParams(url.hash.split('?')[1] ?? '');
   const matches = (key, value) => route.getAll(key).length === 1 && route.get(key) === value;
+  if (view === 'diff' && !(layout === 'full' && !route.has('layout')) && !matches('layout', layout))
+    throw new Error('The diff URL must explicitly select the requested layout.');
   if (url.hash.split('?')[0] !== `#openivm/${view}` || (view === 'diff'
     ? !matches('a', `execution:${values['expected-main-execution-id']}`) || !matches('b', `execution:${values['expected-pr-execution-id']}`)
     : !matches('role', values['expected-role'])))
@@ -68,14 +73,15 @@ export function exportRequest(values) {
   const sources = url.searchParams.getAll('data');
   if (sources.length !== 1 || !sources[0]) throw new Error('The benchmark URL must select exactly one ?data= Parquet source.');
   const source = httpUrl(sources[0], url);
-  return { view, values, url, source, parquetSha };
+  return { view, layout, values, url, source, parquetSha };
 }
 
 export function verifyIdentity(request, state, activeHref, etag, rendererSha) {
-  const { view, values, url, source } = request;
+  const { view, layout, values, url, source } = request;
   if (state.status !== 'ready') throw new Error(`Benchmark is not render-ready: ${state.status || 'no status'}`);
   if (view === 'diff') {
     if (state.view !== 'diff') throw new Error('The native diff view is not selected.');
+    if (state.layout !== layout) throw new Error('The native diff layout does not match the requested export scope.');
     for (const [side, role] of [['a', 'main'], ['b', 'pr']]) {
       if (state[`${side}-role`] !== role || state[`${side}-execution-id`] !== values[`expected-${role}-execution-id`]
         || state[`${side}-sha`]?.toLowerCase() !== values[`expected-${role}-sha`])
@@ -96,12 +102,12 @@ export function verifyIdentity(request, state, activeHref, etag, rendererSha) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { ...Object.fromEntries([...required, ...overviewFlags, ...diffFlags, 'view'].map(key => [key, { type: 'string' }])), help: { type: 'boolean' } },
+    options: { ...Object.fromEntries([...required, ...overviewFlags, ...diffFlags, 'view', 'layout'].map(key => [key, { type: 'string' }])), help: { type: 'boolean' } },
     strict: true, allowPositionals: false,
   });
   if (values.help) { console.log(usage); return; }
   const request = exportRequest(values);
-  const { view, url, source, parquetSha } = request;
+  const { view, layout, url, source, parquetSha } = request;
   const role = request.values['expected-role'], sha = request.values['expected-sha'];
   const output = resolve(values.output), receiptPath = resolve(values.receipt);
   if (!/\.png$/i.test(output) || !/\.json$/i.test(receiptPath))
@@ -141,7 +147,7 @@ async function main() {
     const shell = page.locator('.benchmark-shell');
     async function identity() {
       const state = await shell.evaluate(node => Object.fromEntries(
-        ['status', 'view', 'role', 'execution-id', 'sha', 'a-role', 'a-execution-id', 'a-sha', 'b-role', 'b-execution-id', 'b-sha',
+        ['status', 'view', 'layout', 'role', 'execution-id', 'sha', 'a-role', 'a-execution-id', 'a-sha', 'b-role', 'b-execution-id', 'b-sha',
           'comparison-id', 'etag', 'renderer-sha'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
       ));
       if (state.status !== 'ready') {
@@ -169,6 +175,8 @@ async function main() {
       : `${role}-${sha.slice(0, 12)}`;
     if (!filename.endsWith('.png') || !filename.includes(selected))
       throw new Error('Downloaded filename does not identify the selected executions and tested commits.');
+    if (view === 'diff' && filename.includes('-diff-compact-') !== (layout === 'compact'))
+      throw new Error('Downloaded filename does not identify the selected diff layout.');
     await page.waitForFunction(() => {
       const button = document.querySelector('button.export-png');
       return button && !button.disabled;
@@ -189,7 +197,7 @@ async function main() {
     if (siteRevision() !== rendererSha) throw new Error('The renderer checkout changed during export.');
     const receipt = {
       ...(view === 'diff' ? {
-        view: 'diff', main_execution_id: after['a-execution-id'], main_sha: request.values['expected-main-sha'],
+        view: 'diff', layout, main_execution_id: after['a-execution-id'], main_sha: request.values['expected-main-sha'],
         pr_execution_id: after['b-execution-id'], pr_sha: request.values['expected-pr-sha'],
       } : { role, execution_id: after['execution-id'], sha }),
       comparison_id: after['comparison-id'],
