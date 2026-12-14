@@ -11,6 +11,7 @@
 .diff strong.is-slower, .diff span.is-slower { color: var(--slow); }
 .diff strong.is-unchanged { color: var(--muted); }
 .diff-na { color: var(--muted); font-style: italic; }
+.diff-compact :is(.filters, .diff-picker, .diff-swap) { display: none; }
 .page-head h1 .commit-ref { color: inherit; text-decoration: none; }
 .page-head h1 .commit-ref code { font: inherit; font-family: var(--font-mono); letter-spacing: -.02em; }
 .page-head h1 a.commit-ref:hover code, .page-head h1 a.commit-ref:focus-visible code { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .18em; }

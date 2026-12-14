@@ -6,12 +6,21 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-const required = ['url', 'expected-role', 'expected-execution-id', 'expected-sha', 'expected-parquet-sha256', 'output', 'receipt'];
+const required = ['url', 'expected-parquet-sha256', 'output', 'receipt'];
+const overviewFlags = ['expected-role', 'expected-execution-id', 'expected-sha'];
+const diffFlags = ['expected-main-execution-id', 'expected-main-sha', 'expected-pr-execution-id', 'expected-pr-sha'];
 const usage = `Usage: node tools/render-benchmark.mjs
+Overview (default):
   --url <benchmark URL with ?data=... and #openivm/overview?sf=100&role=main|pr>
   --expected-role main|pr --expected-execution-id <execution ID>
   --expected-sha <full tested commit SHA> --expected-parquet-sha256 <artifact SHA256>
   --output <PNG path> --receipt <JSON path>
+
+Native paired diff:
+  --view diff [--layout compact] --url <benchmark URL with ?data=... and #openivm/diff?a=execution:<main ID>&b=execution:<PR ID>&sf=100[&layout=compact]>
+  --expected-main-execution-id <main ID> --expected-main-sha <full main SHA>
+  --expected-pr-execution-id <PR ID> --expected-pr-sha <full PR SHA>
+  --expected-parquet-sha256 <artifact SHA256> --output <PNG path> --receipt <JSON path>
 
 Uses the site's real Export to PNG button. Requires Playwright Chromium:
   npx playwright install --with-deps chromium
@@ -31,25 +40,75 @@ function httpUrl(value, base) {
   return url;
 }
 
-async function main() {
-  const { values } = parseArgs({
-    options: { ...Object.fromEntries(required.map(key => [key, { type: 'string' }])), help: { type: 'boolean' } },
-    strict: true, allowPositionals: false,
-  });
-  if (values.help) { console.log(usage); return; }
-  for (const key of required) if (!values[key]?.trim()) throw new Error(`Missing --${key}.\n${usage}`);
-  const role = values['expected-role'], sha = values['expected-sha'].toLowerCase();
+export function exportRequest(values) {
+  const view = values.view ?? 'overview';
+  if (!['overview', 'diff'].includes(view)) throw new Error('--view must be overview or diff.');
+  const layout = values.layout ?? 'full';
+  if (!['full', 'compact'].includes(layout) || (view !== 'diff' && values.layout !== undefined))
+    throw new Error('--layout full|compact is only supported with --view diff.');
+  const flags = view === 'diff' ? diffFlags : overviewFlags;
+  for (const key of [...required, ...flags]) if (!values[key]?.trim()) throw new Error(`Missing --${key}.\n${usage}`);
+  for (const key of view === 'diff' ? overviewFlags : diffFlags)
+    if (values[key] !== undefined) throw new Error(`--${key} cannot be used with --view ${view}.`);
+  const shaFlags = view === 'diff' ? ['expected-main-sha', 'expected-pr-sha'] : ['expected-sha'];
+  values = { ...values };
+  for (const key of shaFlags) {
+    values[key] = values[key].toLowerCase();
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(values[key])) throw new Error(`--${key} must be a full Git commit SHA.`);
+  }
+  if (view === 'overview' && !['main', 'pr'].includes(values['expected-role'])) throw new Error('--expected-role must be main or pr.');
+  if (view === 'diff' && values['expected-main-execution-id'] === values['expected-pr-execution-id'])
+    throw new Error('Diff requires two distinct execution IDs.');
   const parquetSha = values['expected-parquet-sha256'].toLowerCase();
-  if (!['main', 'pr'].includes(role)) throw new Error('--expected-role must be main or pr.');
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw new Error('--expected-sha must be a full Git commit SHA.');
   if (!/^[a-f0-9]{64}$/.test(parquetSha)) throw new Error('--expected-parquet-sha256 must be a SHA256 digest.');
   const url = httpUrl(values.url);
   const route = new URLSearchParams(url.hash.split('?')[1] ?? '');
-  if (!url.hash.startsWith('#openivm/') || route.get('role') !== role)
-    throw new Error('The benchmark deep link must explicitly select the expected OpenIVM main/PR role.');
+  const matches = (key, value) => route.getAll(key).length === 1 && route.get(key) === value;
+  if (view === 'diff' && !(layout === 'full' && !route.has('layout')) && !matches('layout', layout))
+    throw new Error('The diff URL must explicitly select the requested layout.');
+  if (url.hash.split('?')[0] !== `#openivm/${view}` || (view === 'diff'
+    ? !matches('a', `execution:${values['expected-main-execution-id']}`) || !matches('b', `execution:${values['expected-pr-execution-id']}`)
+    : !matches('role', values['expected-role'])))
+    throw new Error(`The benchmark deep link must explicitly select the expected ${view === 'diff' ? 'main A and PR B executions in the native diff' : 'OpenIVM main/PR role in Overview'}.`);
   const sources = url.searchParams.getAll('data');
   if (sources.length !== 1 || !sources[0]) throw new Error('The benchmark URL must select exactly one ?data= Parquet source.');
   const source = httpUrl(sources[0], url);
+  return { view, layout, values, url, source, parquetSha };
+}
+
+export function verifyIdentity(request, state, activeHref, etag, rendererSha) {
+  const { view, layout, values, url, source } = request;
+  if (state.status !== 'ready') throw new Error(`Benchmark is not render-ready: ${state.status || 'no status'}`);
+  if (view === 'diff') {
+    if (state.view !== 'diff') throw new Error('The native diff view is not selected.');
+    if (state.layout !== layout) throw new Error('The native diff layout does not match the requested export scope.');
+    for (const [side, role] of [['a', 'main'], ['b', 'pr']]) {
+      if (state[`${side}-role`] !== role || state[`${side}-execution-id`] !== values[`expected-${role}-execution-id`]
+        || state[`${side}-sha`]?.toLowerCase() !== values[`expected-${role}-sha`])
+        throw new Error(`Selected ${side.toUpperCase()} does not match the requested ${role} execution and tested SHA.`);
+    }
+  } else if (state.role !== values['expected-role'] || state['execution-id'] !== values['expected-execution-id']
+    || state.sha?.toLowerCase() !== values['expected-sha'])
+    throw new Error(`Selected run does not match the requested ${values['expected-role']} execution and tested SHA.`);
+  if (!state['comparison-id']) throw new Error('Selected run has no explicit comparison identity.');
+  if (state.etag !== etag) throw new Error('Browser ranges are not pinned to the verified Parquet ETag.');
+  if (state['renderer-sha'] !== rendererSha) throw new Error('The served site build does not match the pinned renderer checkout.');
+  const activeUrl = httpUrl(activeHref);
+  if (activeUrl.hash !== url.hash) throw new Error('The browser changed the selected benchmark route.');
+  const sources = activeUrl.searchParams.getAll('data');
+  if (sources.length !== 1 || !sources[0] || httpUrl(sources[0], activeUrl).href !== source.href)
+    throw new Error('The browser changed the selected Parquet source.');
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: { ...Object.fromEntries([...required, ...overviewFlags, ...diffFlags, 'view', 'layout'].map(key => [key, { type: 'string' }])), help: { type: 'boolean' } },
+    strict: true, allowPositionals: false,
+  });
+  if (values.help) { console.log(usage); return; }
+  const request = exportRequest(values);
+  const { view, layout, url, source, parquetSha } = request;
+  const role = request.values['expected-role'], sha = request.values['expected-sha'];
   const output = resolve(values.output), receiptPath = resolve(values.receipt);
   if (!/\.png$/i.test(output) || !/\.json$/i.test(receiptPath))
     throw new Error('Use a .png output and a .json receipt path.');
@@ -88,21 +147,14 @@ async function main() {
     const shell = page.locator('.benchmark-shell');
     async function identity() {
       const state = await shell.evaluate(node => Object.fromEntries(
-        ['status', 'role', 'execution-id', 'sha', 'comparison-id', 'etag', 'renderer-sha'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
+        ['status', 'view', 'layout', 'role', 'execution-id', 'sha', 'a-role', 'a-execution-id', 'a-sha', 'b-role', 'b-execution-id', 'b-sha',
+          'comparison-id', 'etag', 'renderer-sha'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
       ));
       if (state.status !== 'ready') {
         const message = await page.locator('.openivm-benchmark[data-active="true"] [role="alert"]').allTextContents();
         throw new Error(`Benchmark is not render-ready: ${message.join(' ') || state.status || 'no status'}`);
       }
-      if (state.role !== role || state['execution-id'] !== values['expected-execution-id'] || state.sha?.toLowerCase() !== sha)
-        throw new Error(`Selected run does not match the requested ${role} execution and tested SHA.`);
-      if (!state['comparison-id']) throw new Error('Selected run has no explicit comparison identity.');
-      if (state.etag !== etag) throw new Error('Browser ranges are not pinned to the verified Parquet ETag.');
-      if (state['renderer-sha'] !== rendererSha) throw new Error('The served site build does not match the pinned renderer checkout.');
-      const activeUrl = new URL(page.url());
-      const activeSource = activeUrl.searchParams.get('data');
-      if (!activeSource || httpUrl(activeSource, activeUrl).href !== source.href)
-        throw new Error('The browser changed the selected Parquet source.');
+      verifyIdentity(request, state, page.url(), etag, rendererSha);
       if (pageErrors.length) throw new Error(`Benchmark page error: ${pageErrors.join('; ')}`);
       return state;
     }
@@ -118,8 +170,13 @@ async function main() {
     const failure = await download.failure();
     if (failure) throw new Error(`Browser download failed: ${failure}`);
     const filename = download.suggestedFilename();
-    if (!filename.endsWith('.png') || !filename.includes(`${role}-${sha.slice(0, 12)}`))
-      throw new Error('Downloaded filename does not identify the selected role and tested commit.');
+    const selected = view === 'diff'
+      ? `-a-${request.values['expected-main-sha'].slice(0, 12)}-b-${request.values['expected-pr-sha'].slice(0, 12)}-`
+      : `${role}-${sha.slice(0, 12)}`;
+    if (!filename.endsWith('.png') || !filename.includes(selected))
+      throw new Error('Downloaded filename does not identify the selected executions and tested commits.');
+    if (view === 'diff' && filename.includes('-diff-compact-') !== (layout === 'compact'))
+      throw new Error('Downloaded filename does not identify the selected diff layout.');
     await page.waitForFunction(() => {
       const button = document.querySelector('button.export-png');
       return button && !button.disabled;
@@ -139,7 +196,11 @@ async function main() {
       throw new Error('Downloaded PNG dimensions are invalid or exceed the capture limits.');
     if (siteRevision() !== rendererSha) throw new Error('The renderer checkout changed during export.');
     const receipt = {
-      role, execution_id: after['execution-id'], sha, comparison_id: after['comparison-id'],
+      ...(view === 'diff' ? {
+        view: 'diff', layout, main_execution_id: after['a-execution-id'], main_sha: request.values['expected-main-sha'],
+        pr_execution_id: after['b-execution-id'], pr_sha: request.values['expected-pr-sha'],
+      } : { role, execution_id: after['execution-id'], sha }),
+      comparison_id: after['comparison-id'],
       parquet_etag: etag, parquet_sha256: parquetSha, png_sha256: digest(png), width, height,
       renderer_commit_sha: rendererSha,
     };
@@ -153,7 +214,7 @@ async function main() {
   }
 }
 
-main().catch(error => {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
   console.error(`Benchmark PNG export failed: ${error.message}`);
   process.exitCode = 1;
 });

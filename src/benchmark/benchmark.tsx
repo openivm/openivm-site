@@ -18,8 +18,10 @@ function ExportPngButton({ route, identity }: { route: ReturnType<typeof benchma
     const href = location.href;
     try {
       const { exportBenchmarkPng } = await import('./export-png');
-      const view = `${route.area}-${route.page || 'sources'}`.replace(/[^a-z0-9-]+/gi, '-');
-      const selected = identity?.role && identity.sha ? `-${identity.role}-${identity.sha.slice(0, 12)}` : '';
+      const view = `${route.area}-${route.page || 'sources'}${identity?.layout === 'compact' ? '-compact' : ''}`.replace(/[^a-z0-9-]+/gi, '-');
+      const selected = identity?.view === 'diff' && identity.a && identity.b
+        ? `-a-${identity.a.sha.slice(0, 12)}-b-${identity.b.sha.slice(0, 12)}`
+        : identity?.role && identity.sha ? `-${identity.role}-${identity.sha.slice(0, 12)}` : '';
       await exportBenchmarkPng(`openivm-benchmark-${view}-sf${route.scale}${selected}-${new Date().toISOString().slice(0, 10)}.png`, href);
     } catch (cause) {
       setError(`PNG export failed. ${cause instanceof Error ? cause.message : 'The browser could not capture this view.'}`);
@@ -109,7 +111,15 @@ export default function Benchmark() {
   tabParams.delete('view');
   const dataParams = new URLSearchParams(tabParams);
   dataParams.set('view', selected);
+  const diffPage = route.area === 'openivm' && route.page === 'diff';
+  const compact = diffPage && route.params.get('layout') === 'compact';
+  const layoutParams = new URLSearchParams(route.params);
+  if (compact) layoutParams.delete('layout'); else layoutParams.set('layout', 'compact');
   return <div class="benchmark-shell" data-benchmark-status={render?.status ?? (route.area === 'openivm' ? 'loading' : undefined)}
+    data-benchmark-view={render?.view}
+    data-benchmark-layout={render?.layout}
+    data-benchmark-a-role={render?.a?.role} data-benchmark-a-execution-id={render?.a?.executionId} data-benchmark-a-sha={render?.a?.sha}
+    data-benchmark-b-role={render?.b?.role} data-benchmark-b-execution-id={render?.b?.executionId} data-benchmark-b-sha={render?.b?.sha}
     data-benchmark-role={render?.role} data-benchmark-execution-id={render?.executionId} data-benchmark-sha={render?.sha}
     data-benchmark-comparison-id={render?.comparisonId} data-benchmark-etag={render?.etag ?? undefined}
     data-benchmark-renderer-sha={import.meta.env.PUBLIC_SITE_COMMIT}>
@@ -121,6 +131,7 @@ export default function Benchmark() {
       <div class="benchmark-actions">
         <button ref={explainTrigger} type="button" aria-haspopup="dialog" onClick={() => explain(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 10v7M12 6v2" /></svg>What this means</button>
         <div class="benchmark-data-actions">
+          {diffPage && <a class="data-link" data-export-ignore href={benchmarkHref('openivm', 'diff', layoutParams, route.scale)}>{compact ? 'Full diff' : 'Compact diff'}</a>}
           <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', dataParams, route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
             <span class="parquet-icon" aria-hidden="true" />Data
           </a>
