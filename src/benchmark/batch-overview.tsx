@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Run } from './data.ts';
+import { runIdentity } from './data.ts';
 import { batchScaleMax, date, engineInfo, seconds } from './metrics.ts';
 import type { batchHistory } from './metrics.ts';
 import { versions } from './details.tsx';
 import { EngineIcon, EngineMarker } from './engine-icon.tsx';
+import { AlignedHeatmap, commitX, plotEdges } from './aligned-heatmap.tsx';
 
 type History = ReturnType<typeof batchHistory>;
 const short = (run: Run) => run.commit_sha.slice(0, 7);
@@ -26,6 +28,7 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
   const [lead, setLead] = useState<string>();
   const [pinned, setPinned] = useState<string[]>([]);
   const [zoom, setZoom] = useState(false);
+  const [combined, setCombined] = useState(true);
   useEffect(() => {
     if (!pinned.length) setZoom(false);
   }, [pinned.length]);
@@ -40,13 +43,14 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
   }, []);
 
   const active = hover ?? focus;
-  const selected = domain.findIndex(run => run.commit_sha === chosen);
+  const selected = domain.findIndex(run => runIdentity(run) === chosen);
   const index = active?.index ?? selected;
   const run = domain[index];
   const versionMap = run ? versions(run) : undefined;
-  const left = 60, right = 60, top = 14, bottom = 134;
+  const { left, right } = plotEdges;
+  const top = 14, bottom = 134;
   const plotWidth = Math.max(1, width - left - right);
-  const x = (i: number) => left + plotWidth * (domain.length === 1 ? .5 : i / Math.max(1, domain.length - 1));
+  const x = (i: number) => commitX(width, domain.length, i);
   const maxTicks = Math.max(2, Math.floor(plotWidth / 106));
   const tickCount = Math.min(maxTicks, domain.length);
   const ticks = Array.from({ length: tickCount }, (_, i) => Math.round(i * (domain.length - 1) / Math.max(1, tickCount - 1)));
@@ -72,7 +76,7 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
         </button>}
       </div>
     </section>
-    {charts.map(({ batch, insert, series }) => {
+    {charts.map(({ batch, insert, skipped, series }) => {
       const max = batchScaleMax(series, pinned, zoom);
       const scale = max >= 3600 ? { divisor: 3600, label: 'h' } : max >= 120 ? { divisor: 60, label: 'min' } : { divisor: 1, label: 's' };
       const rawStep = max / scale.divisor / 4;
@@ -84,7 +88,8 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
       const detailRun = selected >= 0 ? domain[selected] : domain.at(-1);
       const failures = domain.map((_, i) => series.filter(s => s.failures[i] !== undefined).length);
       const failureLane = failures.some(Boolean) ? 30 : 0;
-      const height = (batch === 3 ? 165 : 146) + failureLane;
+      const lastChart = batch === charts.at(-1)?.batch;
+      const height = (lastChart ? 165 : 146) + failureLane;
       const hasData = series.some(s => s.durations.some(v => v !== undefined));
       const markers = series.flatMap(({ engine, durations }) => {
         const last = durations.findLastIndex(v => v !== undefined);
@@ -95,8 +100,8 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
       const markerRows = Math.ceil(markers.length / 2);
       return <section class="panel batch-card" key={batch}>
         <div class="panel-head">
-          <div class="panel-title"><h2>Batch {batch}</h2><span class="badge">{insertLabel(insert)}</span></div>
-          {detailRun && <a class="batch-link" href={detail(detailRun.commit_sha, batch)}>View batch <span aria-hidden="true">→</span></a>}
+          <div class="panel-title"><h2>Batch {batch}</h2><span class="badge">{insertLabel(insert.filter((_, i) => !skipped[i]))}</span></div>
+          {detailRun && <a class="batch-link" href={detail(runIdentity(detailRun), batch)}>View batch <span aria-hidden="true">→</span></a>}
         </div>
         <div class="batch-plot">
           <svg class="batch-svg" width="100%" height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Batch ${batch} elapsed time and failures by commit`}>
@@ -131,23 +136,24 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
             })}
             {run && <line class="crosshair" x1={x(index)} x2={x(index)} y1={top} y2={bottom} />}
             {failureLane > 0 && <text x={left - 8} y={bottom + 21} text-anchor="end">Failed</text>}
-            {failures.map((count, i) => count > 0 && <g key={domain[i].commit_sha} class="batch-failure-mark" transform={`translate(${x(i)},${bottom + 17})`}>
+            {failures.map((count, i) => count > 0 && <g key={runIdentity(domain[i])} class="batch-failure-mark" transform={`translate(${x(i)},${bottom + 17})`}>
               <path d="M-6,-6 L6,6 M6,-6 L-6,6" />
               {count > 1 && <text x={10} y={4}>{count}</text>}
             </g>)}
-            {batch === 3 && ticks.map(i => <text class="batch-sha" key={domain[i].commit_sha} x={x(i)} y={155 + failureLane} text-anchor="middle">{short(domain[i])}</text>)}
+            {lastChart && ticks.map(i => <text class="batch-sha" key={runIdentity(domain[i])} x={x(i)} y={155 + failureLane} text-anchor="middle">{short(domain[i])}</text>)}
           </svg>
           {!hasData && <div class="batch-no-data muted">No Batch {batch} measurements in scope</div>}
           <div class="batch-targets" style={{ left: `${left - 12}px`, right: `${right - 12}px`, height: `${bottom - top + failureLane}px` }} onMouseLeave={() => setHover(undefined)}>
             {domain.map((r, i) => {
               const start = i ? (x(i - 1) + x(i)) / 2 : left - 12;
               const end = i === domain.length - 1 ? width - right + 12 : (x(i) + x(i + 1)) / 2;
-              return <button key={r.commit_sha} type="button" class="batch-target" style={{ left: `${start - left + 12}px`, width: `${end - start}px` }}
-                aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}${failures[i] ? ` · ${failures[i]} failed` : ''}`}
+              return <button key={runIdentity(r)} type="button" class="batch-target" style={{ left: `${start - left + 12}px`, width: `${end - start}px` }}
+                data-commit={runIdentity(r)} data-batch={batch} data-x={x(i)}
+                aria-label={`Batch ${batch} · ${short(r)} · ${date(r.committed_at)} · ${r.subject}${r.execution_id ? ` · ${r.execution_id}` : ''}${failures[i] ? ` · ${failures[i]} failed` : ''}${skipped[i] ? ` · B${batch} skipped by request` : ''}`}
                 aria-describedby={inspected && i === index ? `batch-tooltip-${batch}` : undefined}
                 aria-pressed={selected === i && chosenBatch === batch}
                 onMouseEnter={() => setHover({ index: i, batch })} onFocus={() => setFocus({ index: i, batch })}
-                onBlur={() => setFocus(undefined)} onClick={() => select(r.commit_sha, batch)}
+                onBlur={() => setFocus(undefined)} onClick={() => { setCombined(false); select(runIdentity(r), batch); }}
                 onKeyDown={e => {
                   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
                   e.preventDefault();
@@ -158,15 +164,17 @@ export function BatchOverview({ history, chosen, chosenBatch, select, detail }: 
           </div>
           {inspected && <div id={`batch-tooltip-${batch}`} role="tooltip" class={`batch-tooltip${x(index) > width / 2 ? ' flip' : ''}`} style={{ left: `${x(index)}px` }}>
             <strong><code>{short(run)}</code> · {date(run.committed_at)} UTC</strong><div>{run.subject}</div>
-            <div class="batch-tip-context">{insertLabel([insert[index]])}</div>
+            {run.execution_id && <div>Execution {run.execution_id}</div>}
+            <div class="batch-tip-context">{skipped[index] ? `B${batch} skipped by request` : insertLabel([insert[index]])}</div>
             {series.map(({ engine, durations, failures }) => <div key={engine}>
               <div class="tip-value"><span>{engineInfo(engine)[0]} <small>{versionMap?.get(engine)}</small></span>
-                <b class={failures[index] ? 'red' : undefined}>{failures[index] ? 'Failed' : durations[index] === undefined ? '—' : `${seconds(durations[index])} s`}</b></div>
+                <b class={failures[index] ? 'red' : undefined}>{failures[index] ? 'Failed' : durations[index] === undefined ? skipped[index] ? 'Skipped by request' : '—' : `${seconds(durations[index])} s`}</b></div>
               {failures[index] && <span class="batch-failure-message">{failures[index]}</span>}
             </div>)}
           </div>}
         </div>
       </section>;
     })}
+    <AlignedHeatmap history={history} width={width} batch={chosenBatch} combined={combined} setCombined={setCombined} selected={chosen} select={select} ticks={ticks} />
   </div>;
 }

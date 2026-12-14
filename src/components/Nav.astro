@@ -21,7 +21,7 @@ const path = norm(Astro.url.pathname);
     </a>
     <nav aria-label="Primary">
       <ul>
-        {links.map((l) => <li><a href={l.href} aria-current={path === norm(l.href) ? 'page' : undefined}>{l.label}</a></li>)}
+        {links.map((l) => <li><a href={l.href} aria-current={path === norm(l.href) || l.href === '/benchmark/' && path.startsWith('/benchmark/') ? 'page' : undefined}>{l.label}</a></li>)}
       </ul>
     </nav>
     <a class="gh" href="https://github.com/openivm/openivm" aria-label="OpenIVM on GitHub">

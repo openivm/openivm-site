@@ -65,6 +65,7 @@ export function DataSource({ source, dataset, meter, runs, loading, error, choos
   const report = dataset?.report;
   return <div class="detail-stack">
     <Panel title="Parquet source" note="One file feeds all supported views">
+      <p class="muted">Shared by All Engines and OpenIVM Engines. Published sources: <a href="https://ivmbench.blob.core.windows.net/parquet/_server.parquet" target="_blank" rel="noreferrer">SF10 _server.parquet</a> · <a href="https://ivmbench.blob.core.windows.net/parquet/sf100/_server.parquet" target="_blank" rel="noreferrer">SF100 _server.parquet</a>. Use the scale control above to inspect either source.</p>
       <div class="source-grid"><div class="source-current"><span class="eyebrow">CURRENT SOURCE</span><strong>{showSource(source)}</strong>
         <div class="source-meta"><span class={`coverage-pill ${error ? 'high' : loading ? 'watch' : report ? 'gain' : 'log-info'}`}>{error ? 'Rejected' : loading ? 'Validating' : report ? 'Compatible' : 'Not validated'}</span>
           <span class="muted">{typeof source === 'string' ? 'Remote range reads' : 'Local file · not uploaded'}</span></div>

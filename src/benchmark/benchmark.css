@@ -1,0 +1,33 @@
+.benchmark-shell { --benchmark-gutter: 26px; max-width: 1440px; min-width: 0; margin-inline: auto; font: 14px/1.4 var(--font-sans); }
+.benchmark-shell > .rail { background: #140e1f; color: #d9ccea; padding: 8px var(--benchmark-gutter); border-bottom: 1px solid var(--border); }
+.benchmark-shell > .rail nav { display: flex; align-items: center; gap: 5px; width: max-content; }
+.benchmark-shell > .rail :is(a, button) { color: inherit; display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 8px; min-height: 40px; text-decoration: none; font: 600 12px/1.4 var(--font-sans); white-space: nowrap; }
+.benchmark-shell > .rail button { border: 0; background: transparent; cursor: pointer; }
+.benchmark-shell > .rail :is(a, button):hover, .benchmark-shell > .rail a.active { background: #302041; }
+.benchmark-shell > .rail a.active { color: #f1d5ff; }
+.benchmark-shell > .rail :is(a, button):focus-visible { outline: 2px solid #d5b9ff; outline-offset: -2px; }
+.benchmark-shell .engine-switch { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.benchmark-actions { position: relative; display: flex; align-items: center; gap: 4px; }
+.benchmark-data-actions { display: flex; align-items: center; gap: 4px; }
+.benchmark-actions .export-png { min-width: 143px; }
+.benchmark-actions .export-png:disabled { opacity: .65; cursor: wait; }
+.export-error { position: absolute; z-index: 20; top: 100%; right: 0; width: max-content; max-width: min(560px, calc(100vw - 32px)); margin: 6px 0; padding: 10px 14px; border: 1px solid #a95078; border-radius: 8px; background: #32182b; color: #ffd3e4; }
+.parquet-icon { width: 18px; height: 18px; flex: none; background: currentColor; mask: url('/icons/apacheparquet.svg') center / contain no-repeat; }
+.engine-switch-label { font-size: 12px; font-weight: 600; margin-right: 5px; }
+.benchmark-shell .benchmark-tabs { overflow-x: auto; }
+.benchmark-shell [hidden] { display: none !important; }
+.benchmark-shell .openivm-benchmark { font-family: var(--font-sans); }
+.benchmark-shell .openivm-benchmark .frame { width: calc(100% - 2 * var(--benchmark-gutter)); max-width: 1388px; }
+.benchmark-shell .openivm-benchmark .page-head { margin-top: 0; padding-top: 17px; }
+.benchmark-shell .openivm-benchmark[data-active=false] > :not(.transparency-dock-space) { display: none; }
+.benchmark-shell .benchmark-export-footer { position: static; inset: auto; height: auto; max-height: none; opacity: 1; visibility: visible; transform: none; transition: none; box-shadow: none; }
+.benchmark-export-footer .transparency-aside-head { display: flex; flex-wrap: wrap; padding-block: 14px; max-height: none; overflow: visible; }
+.benchmark-export-footer .transparency-dock-summary { flex: 1 1 400px; }
+.benchmark-export-footer .transparency-dock-content { display: block; flex: none; height: auto; max-height: none; overflow: visible; }
+.benchmark-export-footer .transparency-dock-revisions { width: 100%; }
+.benchmark-export-footer .transparency-dock-subject { white-space: normal; overflow: visible; text-overflow: clip; }
+@media (max-width: 1190px) { .benchmark-shell { --benchmark-gutter: 16px; } }
+@media (max-width: 560px) {
+  .benchmark-shell .engine-switch { flex-wrap: wrap; gap: 0; }
+  .benchmark-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+}
