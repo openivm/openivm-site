@@ -46,6 +46,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
   const comparison = data?.comparison;
   const family = !comparison && params.get('family') === 'duckdb' ? 'duckdb' : 'spark';
   const overview = page === 'overview', commitPage = page === 'commit', diffPage = page === 'diff';
+  const compactDiff = diffPage && params.get('layout') === 'compact';
   const trend = ['heatmap', 'project', 'query'].includes(page);
   const showDock = overview || commitPage;
   useEffect(() => {
@@ -213,7 +214,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
       ? { role: selected.comparison_role, executionId: selected.execution_id, sha: selected.commit_sha } : undefined;
     onRenderState?.({
       source: customSource, hash: location.hash, status: !current ? 'loading' : current.error || (diffPage ? !runA || !runB : !run) ? 'error' : 'ready',
-      view: page, layout: diffPage ? params.get('layout') === 'compact' ? 'compact' : 'full' : undefined,
+      view: page, layout: diffPage ? compactDiff ? 'compact' : 'full' : undefined,
       a: diffPage ? identity(runA) : undefined, b: diffPage ? identity(runB) : undefined,
       kind: data?.dataset.report.kind,
       role: comparison && (run?.raw.comparison_role === 'main' || run?.raw.comparison_role === 'pr') ? run.raw.comparison_role : undefined,
@@ -230,7 +231,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
   const sourceHref = `#data?${sourceParams}`;
   return <FamilyContext.Provider value={family}><div class="openivm-benchmark" data-active={active} data-theme="dark" inert={!active} aria-hidden={!active}>
     <a class="skip-link" href="#benchmark-content" onClick={event => { event.preventDefault(); document.getElementById('benchmark-content')?.focus(); }}>Skip to benchmark</a>
-    <div class={`frame${diffPage && params.get('layout') === 'compact' ? ' diff-compact' : ''}`} id="benchmark-content" tabIndex={-1}>
+    <div class={`frame${compactDiff ? ' diff-compact' : ''}`} id="benchmark-content" tabIndex={-1}>
       <div class="page-head"><div><div class="eyebrow">PERFORMANCE TELEMETRY · OPENIVM ENGINES</div><h1>{title}</h1><p>{description}</p></div>
         <div class="source-labels"><span class="pill"><i class={`dot ${data ? 'online' : ''}`} />{data ? data.dataset.report.dataset === 'synthetic' ? 'Synthetic fixture' : multi ? `${data.files.length} Parquet files` : comparison ? 'Main / PR comparison' : custom ? 'Custom history' : 'Published history' : current?.error ? 'No published history' : 'Connecting'}</span>
           {comparison && selected && !diffPage && <span class="pill">{selected.label} · <code>{selected.sha.slice(0, 7)}</code></span>}
@@ -287,7 +288,9 @@ export default function App({ active, customSource, extraSources, onRenderState 
               : <section class="panel empty">No matching page or commit. <a href={href('overview', params)}>Overview</a></section>}
         </>}
     </div>
-    <footer class="frame footer"><span>OpenIVM · Benchmark telemetry · <a href={sourceHref}>Data source</a></span><span>UTC · {data ? `${meter.requests} range requests · ${(meter.bytes / 1024).toFixed(1)} KiB` : 'Connecting'}</span></footer>
-    <RunDock visible={active && showDock} run={run} machine={run && !run.ambiguous ? fleet.get(run.runner_name) : undefined} loading={!current} />
+    {!compactDiff && <>
+      <footer class="frame footer"><span>OpenIVM · Benchmark telemetry · <a href={sourceHref}>Data source</a></span><span>UTC · {data ? `${meter.requests} range requests · ${(meter.bytes / 1024).toFixed(1)} KiB` : 'Connecting'}</span></footer>
+      <RunDock visible={active && showDock} run={run} machine={run && !run.ambiguous ? fleet.get(run.runner_name) : undefined} loading={!current} />
+    </>}
   </div></FamilyContext.Provider>;
 }
