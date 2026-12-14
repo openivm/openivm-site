@@ -25,6 +25,14 @@ const repoUrl = (repo: unknown, sha: unknown) => typeof repo === 'string' && /^[
   ? `https://github.com/${repo}/commit/${sha}` : undefined;
 const runUrl = (run: Run) => typeof run.run_url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(?:\/attempts\/\d+)?$/.test(run.run_url) ? run.run_url : undefined;
 const dirClass = (direction: Direction) => `is-${direction}`;
+const legacyOnly: Record<string, Direction> = { shorter: 'faster', longer: 'slower', equal: 'unchanged' };
+const commitRepo = (run: Run) => run.source_repo ?? runUrl(run)?.split('/').slice(3, 5).join('/');
+
+/** Short commit SHA with the full SHA as tooltip, linked to GitHub when the run records its repository. */
+export function CommitRef({ run }: { run: Run }) {
+  const url = repoUrl(commitRepo(run), run.commit_sha), short = <code>{run.commit_sha.slice(0, 7)}</code>;
+  return url ? <a class="commit-ref" href={url} title={run.commit_sha}>{short}</a> : <span class="commit-ref" title={run.commit_sha}>{short}</span>;
+}
 
 function useWidth<T extends HTMLElement>() {
   const [node, setNode] = useState<T | null>(null);
@@ -75,12 +83,12 @@ function MoveText({ move, unit = ' s' }: { move: Move; unit?: string }) {
 
 function RunCard({ side, run, describe, file }: { side: 'A' | 'B'; run?: Run; describe: (run: Run) => string; file?: DiffSource }) {
   if (!run) return <div class={`diff-run diff-run-${side.toLowerCase()}`}><span class="diff-side">{side}</span><p>Select a run.</p></div>;
-  const url = runUrl(run), commit = repoUrl(run.source_repo, run.commit_sha);
+  const url = runUrl(run);
   return <div class={`diff-run diff-run-${side.toLowerCase()}`}>
     <span class="diff-side" aria-hidden="true">{side}</span>
     <div class="diff-run-body">
       <p class="diff-run-label"><span class="overview-sr">Run {side}: </span>{describe(run)}</p>
-      <h3>{commit ? <a href={commit}><code>{run.commit_sha.slice(0, 7)}</code></a> : <code>{run.commit_sha.slice(0, 7)}</code>} <span>{text(run.subject)}</span></h3>
+      <h3><CommitRef run={run} /> <span>{text(run.subject)}</span></h3>
       <p class="diff-run-meta">{utc(run.started_at)} · <code>{text(run.runner)}</code>{url ? <> · <a href={url}>run {text(run.run_id)}</a></> : ''}{file?.tag ? <> · file {file.tag.toUpperCase()}</> : ''}</p>
     </div>
   </div>;
@@ -126,7 +134,7 @@ function MovementPanel({ batch, moves, width, log, order, hover, setHover, pin, 
   const { at, ticks } = scaleFor(values, log, top, bottom);
   const plot = Math.max(0, width - left - right), step = list.length ? plot / list.length : 0;
   const capsule = Math.max(6, Math.min(16, step * .64)), r = capsule / 2;
-  const significant = list.filter(move => move.direction === 'shorter' || move.direction === 'longer');
+  const significant = list.filter(move => move.direction === 'faster' || move.direction === 'slower');
   const labelled = new Set(significant.slice().sort((x, y) => Math.abs(y.delta ?? 0) - Math.abs(x.delta ?? 0)).slice(0, 3).map(move => move.key));
   const ratio = (move: QueryMove) => move.a.value && move.b.value ? Math.abs(Math.log(move.b.value / move.a.value)) : 0;
   const relative = significant.slice().sort((x, y) => ratio(y) - ratio(x))[0];
@@ -154,7 +162,7 @@ function MovementPanel({ batch, moves, width, log, order, hover, setHover, pin, 
     setHover({ model: list[next].model, key: list[next].key });
   }
   const count = (direction: Direction) => moves.filter(move => move.direction === direction).length;
-  const tally = (['shorter', 'longer', 'equal', 'unpaired'] as const).filter(count).map(direction => `${count(direction)} ${directionText[direction]}`).join(' · ');
+  const tally = (['faster', 'slower', 'unchanged', 'unpaired'] as const).filter(count).map(direction => `${count(direction)} ${directionText[direction]}`).join(' · ');
   return <figure class="diff-movement-panel">
     <figcaption><strong>Batch {batch}</strong><span>{moves.length} queries{tally ? ` · ${tally}` : ''} · own {log ? 'log' : 'linear'} scale</span></figcaption>
     <div class="diff-movement-plot">
@@ -392,7 +400,7 @@ export function DiffView({ runs, batches, models, engine, engineLabel, a, b, can
   const order: Order = params.get('order') === 'change' ? 'change' : params.get('order') === 'name' ? 'name' : 'a';
   const pin = params.get('pin') ?? undefined;
   const onlyParam = params.get('only');
-  const only = directions.find(direction => direction === onlyParam);
+  const only = directions.find(direction => direction === (onlyParam && legacyOnly[onlyParam] || onlyParam));
   const ids = { a: a && runIdentity(a), b: b && runIdentity(b) };
   const fileOf = (run?: Run) => run && files.find(file => file.tag === run.source_tag);
   const choose = (id: string, side: 'a' | 'b') => set(side === 'a' ? { a: id, b: ids.b === id ? ids.a : ids.b, pin: undefined } : { b: id, a: ids.a === id ? ids.b : ids.a, pin: undefined });
@@ -439,14 +447,14 @@ export function DiffView({ runs, batches, models, engine, engineLabel, a, b, can
               style={{ flexGrow: diff.counts[direction] } as CSSProperties} title={`Highlight queries ${direction === 'unpaired' ? 'that are not comparable' : `${directionText[direction]} in B`}`}
               onClick={() => set({ only: only === direction ? undefined : direction })}><strong>{diff.counts[direction]}</strong> {directionText[direction]}</button>)}
           </div>
-          <p class="overview-note">Shorter and longer compare B's recorded duration with A's. Every nonzero difference counts; no threshold or significance test is applied.</p>
+          <p class="overview-note">Faster means B's recorded time is lower than A's; slower means it is higher; unchanged means the times are identical. Every nonzero difference counts.</p>
         </div>
         {diff.note && <p class="diff-scope-note" role="note">{diff.note}</p>}
         <ScopeBars scopes={[diff.e2e, ...diff.scopes]} />
       </section>
       <section class="panel diff-movement" aria-labelledby="diff-movement-title">
         <header class="diff-section-head"><div><p class="eyebrow">Where every query moved</p><h2 id="diff-movement-title">From A <i class="diff-legend-a" aria-hidden="true" /> to B <i class="diff-legend-b" aria-hidden="true" /></h2>
-          <p class="overview-note">Each dotted capsule pairs one query: the hollow circle is A and the arrowhead is B. <span class="is-shorter">Green</span> arrows point to a shorter duration in B, <span class="is-longer">red</span> to a longer one; grey marks an exactly equal time.</p></div>
+          <p class="overview-note">Each dotted capsule pairs one query: the hollow circle is A and the arrowhead is B. <span class="is-faster">Green</span> arrows point to a faster time in B, <span class="is-slower">red</span> to a slower one; grey marks an unchanged time.</p></div>
           <div class="diff-controls">
             <div class="segmented" role="group" aria-label="Query order">{([['a', 'By A time'], ['change', 'By move'], ['name', 'By name']] as const).map(([value, label]) =>
               <button type="button" key={value} aria-pressed={order === value} onClick={() => set({ order: value === 'a' ? undefined : value })}>{label}</button>)}</div>

@@ -128,8 +128,8 @@ Legacy SHA links resolve only when unambiguous. Per-model matches use exact `mod
 
 The paired matrices, mini histories and query heatmap compare against **main**, not a history median.
 E2E is the sum of successful engine batches in the run's batch plan, not workflow elapsed time or summed
-model time. Comparisons are factual: every nonzero difference is shown as shorter or longer with its signed
-seconds and percentage of main; exactly equal values are marked equal. No threshold, margin or significance
+model time. Comparisons are factual: every nonzero difference is shown as faster (lower time) or slower (higher
+time) with its signed seconds and percentage of main; identical times are marked unchanged. No threshold, margin or significance
 test is applied, and nothing gates CI. Failed/missing observations and zero-reference percentages remain explicit.
 
 #### Batch plans
@@ -146,7 +146,8 @@ the total covers only the shared batches and is labelled **Shared-scope total**.
 
 `#openivm/diff` superimposes two runs: each query's run A and run B durations sit in one dotted capsule
 with an arrow from A to B, per batch, alongside E2E and batch totals, a sortable query table and a
-provenance diff that highlights only the differing facts. Click a run to make it A; Shift+click makes it B.
+provenance diff that highlights only the differing facts. The page title names the two commits as
+`<A short SHA> → <B short SHA>`, taken from each run's recorded `commit_sha`. Click a run to make it A; Shift+click makes it B.
 A paired file opens with main as A and PR as B. Repeat `?data=` to union several Parquet files; each
 file's runs are tagged `f1`, `f2`, ... so identical commits stay distinct:
 
@@ -154,7 +155,7 @@ file's runs are tagged `f1`, `f2`, ... so identical commits stay distinct:
 https://openivm.org/benchmark/?data=<URL-encoded file 1>&data=<URL-encoded file 2>#openivm/diff?sf=100&a=f1:execution:<id>&b=f2:execution:<id>
 ```
 
-The hash also keeps `pin` (selected query), `only` (shorter/longer/equal/unpaired), `order` (`change` or
+The hash also keeps `pin` (selected query), `only` (faster/slower/unchanged/unpaired), `order` (`change` or
 `name`) and `scale=linear`, so a link reproduces the exact view.
 
 Run metadata shows recorded job/runner identity, host capacity, configured limits, runtime versions,

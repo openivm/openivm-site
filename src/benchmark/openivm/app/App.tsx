@@ -14,7 +14,7 @@ import { pairedKeys, seriesKeys } from '../heatmap/metrics';
 import type { SeriesKey } from '../heatmap/metrics';
 import { HeatmapPage, ProjectView, QueryView } from '../views/trend';
 import { RunDock } from '../views/run-metadata';
-import { DiffView } from '../views/diff';
+import { CommitRef, DiffView } from '../views/diff';
 import type { DiffSource } from '../views/diff';
 import { href, readLocation } from './routes';
 import { windowCommits } from './trend-scope';
@@ -218,8 +218,8 @@ export default function App({ active, customSource, extraSources, onRenderState 
     });
   }, [active, customSource, current, data, comparison, run, route, onRenderState, diffPage, runA, runB]);
   const scope = snapshot ? { data: snapshot, sf, limit, params, fleet, localOverlay: false, selectRun } : undefined;
-  const title = diffPage ? comparison ? 'Main vs PR, diffed' : 'Run diff' : overview ? comparison ? 'Main vs PR performance' : 'Performance by commit' : commitPage ? 'Commit detail' : page === 'query' ? 'Query performance' : page === 'project' ? 'Project performance' : 'Query performance over time';
-  const description = diffPage ? 'See where every query moved from run A to run B. Click a run to make it A; Shift+click makes it B.' : overview ? 'Select a run to inspect its timings, runner, and code versions.' : commitPage ? 'Inspect the recorded model and batch timings for a benchmark commit.' : 'Explore model timings across commits, workloads, and input scale factors.';
+  const title = diffPage ? runA && runB ? <><CommitRef run={runA} /><span class="title-arrow" aria-label="to"> → </span><CommitRef run={runB} /></> : 'Commit diff' : overview ? comparison ? 'Main vs PR performance' : 'Performance by commit' : commitPage ? 'Commit detail' : page === 'query' ? 'Query performance' : page === 'project' ? 'Project performance' : 'Query performance over time';
+  const description = diffPage ? 'See where every query moved from commit A to commit B. Click a run to make it A; Shift+click makes it B.' : overview ? 'Select a run to inspect its timings, runner, and code versions.' : commitPage ? 'Inspect the recorded model and batch timings for a benchmark commit.' : 'Explore model timings across commits, workloads, and input scale factors.';
   const sourceParams = new URLSearchParams(params);
   sourceParams.set('view', 'openivm'); sourceParams.delete('sf');
   if (sf === 100) sourceParams.set('scale', '100'); else sourceParams.delete('scale');
@@ -249,8 +249,8 @@ export default function App({ active, customSource, extraSources, onRenderState 
           {runners.map(name => <button key={name} disabled={!!comparison} aria-pressed={runner === name} title={name} aria-label={`Runner ${fleet.get(name)!.number}: ${name}`} onClick={() => update('runner', runner === name ? '' : name)}><MachineBadge {...fleet.get(name)!} decorative /></button>)}
         </div></fieldset>}
         {trend && <label class="field search">Find a model<input type="search" placeholder="Search models" value={params.get('q') ?? ''} onInput={event => update('q', event.currentTarget.value, true)} /></label>}
-        {overview && !!commits.length && <div class="filters-matrix-slot"><CommitMatrix byMachine embedded title="Batch wall clock"
-          baseline={`${comparison ? 'Each row compares the same Spark OpenIVM batch against main. Main and PR are distinct measured executions, even when their SHAs match.' : "Each row's baseline is the median successful batch duration across the displayed commits. All runners are not a hardware-controlled comparison."} Shift+click another run to diff it against the selected run.`}
+        {overview && !!commits.length && <div class="filters-matrix-slot"><CommitMatrix byMachine embedded diffTip title="Batch wall clock"
+          baseline={`${comparison ? 'Each row compares the same Spark OpenIVM batch against main. Main and PR are distinct measured executions, even when their SHAs match.' : "Each row's baseline is the median successful batch duration across the displayed commits. All runners are not a hardware-controlled comparison."}`}
           phases={comparison ? pairedKeys(snapshot) : undefined} referenceId={snapshot?.comparison?.main}
           commits={commits} selected={selected?.id} select={selectRun} duration={(id, phase) => times?.get(id)?.[phase]}
           state={stateFor} machinesByRun={machinesByRun} runLinks={runLinks} /></div>}

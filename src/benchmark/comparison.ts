@@ -64,8 +64,8 @@ export function measuredDirection(reference: number | readonly number[] | undefi
   // Compare the recorded decimal durations, not binary sums that can invent or hide a difference.
   const { units } = decimalUnits([...left, ...right]);
   const change = units.slice(left.length).reduce((sum, value) => sum + value, 0n) - units.slice(0, left.length).reduce((sum, value) => sum + value, 0n);
-  return change < 0n ? 'shorter' as const : change > 0n ? 'longer' as const : 'equal' as const;
+  return change < 0n ? 'faster' as const : change > 0n ? 'slower' as const : 'unchanged' as const;
 }
 
 export const directionLabel = (direction: ReturnType<typeof measuredDirection>) =>
-  direction === 'shorter' ? 'Shorter' : direction === 'longer' ? 'Longer' : direction === 'equal' ? 'Exactly equal' : 'Not comparable';
+  direction === 'faster' ? 'Faster' : direction === 'slower' ? 'Slower' : direction === 'unchanged' ? 'Unchanged' : 'Not comparable';

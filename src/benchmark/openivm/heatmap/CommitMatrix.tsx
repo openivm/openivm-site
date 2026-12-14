@@ -39,14 +39,14 @@ type MatrixPhase = SeriesKey | 'batch3';
 const modelPhases = ['create', 'incremental', 'batch3', 'spark'] as const;
 type DurationGuide = { column: number; left: number; top: number; width: number; height: number; paths: string[] };
 
-export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, phases: phaseOverride, referenceId, model = false, byMachine = false, embedded = false }: {
+export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, phases: phaseOverride, referenceId, model = false, byMachine = false, embedded = false, diffTip = false }: {
   state?: (id: string, phase: SeriesKey) => string;
   title: string; baseline: string; commits: TrendCommit[]; selected?: string;
   select: (id: string, shift?: boolean) => void; duration: (id: string, phase: SeriesKey) => number | undefined; notice?: string; runLinks?: ReadonlyMap<string, { href: string; runner: string; host: string; parity?: RunRow['parity_status'] }>; model?: boolean;
   machinesByRun: ReadonlyMap<string, MachineBadgeData>;
   batch3?: (id: string) => ModelSample | undefined;
   phases?: readonly SeriesKey[]; referenceId?: string;
-  byMachine?: boolean; embedded?: boolean;
+  byMachine?: boolean; embedded?: boolean; diffTip?: boolean;
 }) {
   const { phaseLabels: labels, key: family, family: familyName } = useLabels();
   const phaseLabels = { ...labels, batch3: `${familyName} OpenIVM · Batch 3` };
@@ -121,17 +121,20 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
     <div className="overview-matrix-tools">
       <div>{embedded ? <span id={`${id}-title`} className="overview-sr">{title}</span> : <Heading id={`${id}-title`}>{title}</Heading>}
         <p id={`${id}-baseline`} className="overview-note">{baseline}{showDurationBars && ' Bars: seconds, one scale across all rows and displayed commits.'}</p></div>
-      <fieldset className="overview-mode">
-        <legend className="overview-sr">{model ? 'Model heatmap value and color' : 'Heatmap value and color'}</legend>
-        {[false, true].map(mode => <label key={String(mode)}>
-          <input type="radio" name={`${id}-mode`} checked={percent === mode} onChange={() => setPercent(mode)} />
-          <span>{mode ? `% vs ${referenceLabel}` : 'Duration (s)'}</span>
-        </label>)}
-      </fieldset>
+      <div className="overview-matrix-actions">
+        {diffTip && <p id={`${id}-diff-tip`} className="overview-diff-tip"><kbd className="overview-keycap" title="Shift"><span aria-hidden="true">⇧</span> Shift</kbd> + click two runs to diff them</p>}
+        <fieldset className="overview-mode">
+          <legend className="overview-sr">{model ? 'Model heatmap value and color' : 'Heatmap value and color'}</legend>
+          {[false, true].map(mode => <label key={String(mode)}>
+            <input type="radio" name={`${id}-mode`} checked={percent === mode} onChange={() => setPercent(mode)} />
+            <span>{mode ? `% vs ${referenceLabel}` : 'Duration (s)'}</span>
+          </label>)}
+        </fieldset>
+      </div>
     </div>
     <div className="overview-matrix-scroll" role="region" aria-label={`${title}, horizontally scrollable`} tabIndex={0} ref={rail}>
       <div className="overview-matrix-plot" ref={plot}>
-      <table className="overview-matrix-grid" aria-labelledby={`${id}-title`} aria-describedby={`${id}-baseline ${id}-legend`}>
+      <table className="overview-matrix-grid" aria-labelledby={`${id}-title`} aria-describedby={`${id}-baseline ${id}-legend${diffTip ? ` ${id}-diff-tip` : ''}`}>
         <thead><tr><th scope="col" ref={pinnedColumn}>Batch <small>Commit time (UTC)</small></th>
           {commits.map(commit => {
             const active = commit.id === selected;

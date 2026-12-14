@@ -5,10 +5,10 @@ import type { EngineTotal } from './comparison.ts';
 import { batchPlan, measurement, sameWorkload, skippedByRequest, timingIndex } from './query-metrics.ts';
 import type { Measurement } from './query-metrics.ts';
 
-// Measured direction of B against A. Every nonzero difference counts; no threshold is applied.
-export type Direction = 'shorter' | 'longer' | 'equal' | 'unpaired';
-export const directions: readonly Direction[] = ['shorter', 'equal', 'longer', 'unpaired'];
-export const directionText: Record<Direction, string> = { shorter: 'shorter', longer: 'longer', equal: 'equal', unpaired: 'not comparable' };
+// Measured direction of B against A: faster means B's time is lower. Every nonzero difference counts; no threshold is applied.
+export type Direction = 'faster' | 'slower' | 'unchanged' | 'unpaired';
+export const directions: readonly Direction[] = ['faster', 'unchanged', 'slower', 'unpaired'];
+export const directionText: Record<Direction, string> = { faster: 'faster', slower: 'slower', unchanged: 'unchanged', unpaired: 'not comparable' };
 
 export interface Move {
   a: Measurement | EngineTotal;
@@ -39,7 +39,7 @@ export const batchList = (batches: readonly number[]) => batches.join(' + ');
 export function move(a: Measurement | EngineTotal, b: Measurement | EngineTotal, comparable = true): Move {
   if (!comparable || a.state !== 'ok' || b.state !== 'ok' || a.value === undefined || b.value === undefined) return { a, b, direction: 'unpaired' };
   const delta = b.value - a.value;
-  const direction: Direction = b.value < a.value ? 'shorter' : b.value > a.value ? 'longer' : 'equal';
+  const direction: Direction = b.value < a.value ? 'faster' : b.value > a.value ? 'slower' : 'unchanged';
   return a.value > 0 ? { a, b, delta, percent: 100 * delta / a.value, direction } : { a, b, delta, zeroBaseline: true, direction };
 }
 

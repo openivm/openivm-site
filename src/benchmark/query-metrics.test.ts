@@ -280,11 +280,11 @@ test('execution joins never fall back to SHA for missing IDs, conflicting roles 
 });
 
 test('measured direction counts every nonzero recorded difference without a threshold', () => {
-  assert.equal(measuredDirection(5, 5.01), 'longer');
-  assert.equal(measuredDirection(5, 4.99), 'shorter');
-  assert.equal(measuredDirection(0, 5), 'longer');
-  assert.equal(measuredDirection(5, 5), 'equal');
+  assert.equal(measuredDirection(5, 5.01), 'slower');
+  assert.equal(measuredDirection(5, 4.99), 'faster');
+  assert.equal(measuredDirection(0, 5), 'slower');
+  assert.equal(measuredDirection(5, 5), 'unchanged');
   assert.equal(measuredDirection(5, undefined), undefined);
-  assert.equal(measuredDirection([.1, .2], [.3]), 'equal', 'Decimal sums, not binary rounding');
+  assert.equal(measuredDirection([.1, .2], [.3]), 'unchanged', 'Decimal sums, not binary rounding');
   assert.equal(directionLabel(undefined), 'Not comparable');
 });

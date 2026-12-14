@@ -35,7 +35,7 @@ test('a recorded two-batch plan reads as a two-batch benchmark with no Batch 3 s
 test('a run that skipped Batch 3 by request is compared over the shared scope and says so', () => {
   const diff = diffOf(run('main'), [1, 2, 3], run('pr', [1, 2]), [1, 2]);
   assert.deepEqual([diff.plans.a, diff.plans.b, diff.batches], [[1, 2, 3], [1, 2], [1, 2]]);
-  assert.deepEqual([diff.e2e.label, diff.e2e.direction, diff.e2e.delta], ['Shared-scope total · Batch 1 + 2', 'longer', 2]);
+  assert.deepEqual([diff.e2e.label, diff.e2e.direction, diff.e2e.delta], ['Shared-scope total · Batch 1 + 2', 'slower', 2]);
   const b3 = diff.scopes.find(scope => scope.batch === 3)!;
   assert.deepEqual([b3.only, b3.direction, b3.a.value, b3.note], ['a', 'unpaired', 30, 'Batch 3 skipped by request in run B; not compared']);
   assert.match(diff.note!, /cover only Batch 1 \+ 2/);
@@ -55,10 +55,10 @@ test('Batch 3 absent without a recorded request stays missing and never shortens
 
 test('moves report every nonzero difference and keep zero baselines without a percentage', () => {
   const ok = (value: number) => ({ state: 'ok' as const, value, note: '' });
-  assert.deepEqual(move(ok(10), ok(10.001)).direction, 'longer');
-  assert.deepEqual(move(ok(10), ok(10)).direction, 'equal');
+  assert.deepEqual(move(ok(10), ok(10.001)).direction, 'slower');
+  assert.deepEqual(move(ok(10), ok(10)).direction, 'unchanged');
   const zero = move(ok(0), ok(1));
-  assert.deepEqual([zero.direction, zero.delta, zero.percent, zero.zeroBaseline], ['longer', 1, undefined, true]);
+  assert.deepEqual([zero.direction, zero.delta, zero.percent, zero.zeroBaseline], ['slower', 1, undefined, true]);
 });
 
 test('paired snapshot drops Batch 3 series and sums only planned batches', () => {

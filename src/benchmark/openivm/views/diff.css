@@ -4,13 +4,17 @@
   --diff-b: var(--blue);
   font-variant-numeric: tabular-nums;
 }
-.diff .is-shorter { --tone: var(--fast); }
-.diff .is-longer { --tone: var(--slow); }
-.diff .is-equal, .diff .is-unpaired { --tone: var(--muted); }
-.diff strong.is-shorter, .diff span.is-shorter { color: var(--fast); }
-.diff strong.is-longer, .diff span.is-longer { color: var(--slow); }
-.diff strong.is-equal { color: var(--muted); }
+.diff .is-faster { --tone: var(--fast); }
+.diff .is-slower { --tone: var(--slow); }
+.diff .is-unchanged, .diff .is-unpaired { --tone: var(--muted); }
+.diff strong.is-faster, .diff span.is-faster { color: var(--fast); }
+.diff strong.is-slower, .diff span.is-slower { color: var(--slow); }
+.diff strong.is-unchanged { color: var(--muted); }
 .diff-na { color: var(--muted); font-style: italic; }
+.page-head h1 .commit-ref { color: inherit; text-decoration: none; }
+.page-head h1 .commit-ref code { font: inherit; font-family: var(--font-mono); letter-spacing: -.02em; }
+.page-head h1 a.commit-ref:hover code, .page-head h1 a.commit-ref:focus-visible code { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .18em; }
+.page-head h1 .title-arrow { color: var(--muted); font-weight: 500; }
 .diff-pct { color: var(--muted); font-size: .86em; margin-left: .4rem; }
 .diff-section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px 18px; flex-wrap: wrap; margin-bottom: 10px; }
 .diff-section-head h2 { margin: 0 0 4px; font-size: 1.15rem; display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }

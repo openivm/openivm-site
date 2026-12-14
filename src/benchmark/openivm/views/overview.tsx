@@ -70,7 +70,7 @@ export function WallClock({ run, phases }: { run: RunRow; phases: Partial<Record
         </div>
       </fieldset>
     </div>
-    <p className="overview-note">Bars share a zero baseline. Green is shorter; red is longer. Execution order and cache policy: Data not available yet.</p>
+    <p className="overview-note">Bars share a zero baseline. Green is faster; red is slower. Execution order and cache policy: Data not available yet.</p>
   </section>;
 }
 
