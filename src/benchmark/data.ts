@@ -16,7 +16,9 @@ const fields = (section: Section) => ({ ...contract.common, ...contract.sections
 const core = ['section', 'commit_sha', 'committed_at', 'engine', 'batch'];
 const optionalFields = (section: Section) => ({ ...contract.execution,
   ...(section === 'run' || section === 'engine_batch' ? contract.optional[section] : {}) });
-export const runIdentity = (row: Row): string => row.execution_id == null ? String(row.commit_sha) : `execution:${row.execution_id}`;
+// source_tag is set only when several Parquet files are unioned, so identities stay unique per file.
+export const runIdentity = (row: Row): string => `${typeof row.source_tag === 'string' ? `${row.source_tag}:` : ''}${
+  row.execution_id == null ? String(row.commit_sha) : `execution:${row.execution_id}`}`;
 export const runFilter = (run: Run): DatasetFilter => ({
   at: run.committed_at, sha: run.commit_sha, executionId: typeof run.execution_id === 'string' ? run.execution_id : null,
 });

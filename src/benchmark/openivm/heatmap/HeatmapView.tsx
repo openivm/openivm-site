@@ -1,7 +1,7 @@
 import { useLabels } from '../labels';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { KeyboardEvent, MouseEvent } from 'preact/compat';
-import { commitLabel, comparisonText, heatStrength, modelCells, pairedSeriesKeys, percentChange, percentHeatCap, rankedModels, saturationNote, seriesKeys, seriesLabels, shortSha, summarize, time, trendPositions } from './metrics';
+import { commitLabel, comparisonText, heatStrength, modelCells, pairedKeys, percentChange, percentHeatCap, rankedModels, saturationNote, seriesKeys, seriesLabels, shortSha, summarize, time, trendPositions } from './metrics';
 import type { ComparisonSelection } from '../../comparison';
 import type { ColorMode, SeriesKey, SortMode, SortOrder, TimingCell, TrendCommit, TrendModel } from './metrics';
 import { commitStamp, signed, timing } from './timing-matrix';
@@ -49,6 +49,7 @@ export interface HeatmapProps {
   sortMode?: SortMode;
   params?: URLSearchParams;
   comparison?: ComparisonSelection;
+  batches?: readonly number[];
   onSelectCell?: (project: string, model: string | undefined, commit: TrendCommit) => void;
 }
 
@@ -136,7 +137,7 @@ const route = (project: string, model: string | undefined, params?: URLSearchPar
   ? `project/${encodeURIComponent(project)}` : `query/${encodeURIComponent(project)}/${encodeURIComponent(model)}`, params);
 
 export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, localOverlay = true, colorMode = 'history', sortMode = 'regression',
-  params, comparison, onSelectCell }: HeatmapProps) {
+  params, comparison, batches, onSelectCell }: HeatmapProps) {
   const { seriesLabels } = useLabels();
   const name = useId();
   const [sort, setSort] = useState(sortMode);
@@ -358,7 +359,7 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
       <div className="trend-controls">
         {comparison ? <div><strong>Color: vs main</strong><small>Same exact model and batch. Color shows the raw difference, not a significance test.</small></div>
           : <div><label>Color<select value={mode} aria-describedby={`${name}-color`} onChange={event => { setMode(event.currentTarget.value as ColorMode); setCompareLocal(false); }}>{Object.entries(colorModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><small id={`${name}-color`}>{hasCloud || mode === 'speedup' ? explanations[mode] : 'Compared with earlier local commits.'}</small></div>}
-        <div><label>Batch<select value={series} aria-describedby={`${name}-batch`} disabled={!comparison && mode === 'speedup'} onChange={event => setBatch(event.currentTarget.value === 'create' ? 'create' : event.currentTarget.value === 'batch3' ? 'batch3' : 'incremental')}><option value="create">Batch 1</option><option value="incremental">Batch 2</option>{comparison && <option value="batch3">Batch 3</option>}</select></label><small id={`${name}-batch`}>{!comparison && mode === 'speedup' ? 'Same-family comparisons use Batch 2.' : `Recorded model execution in Batch ${series === 'create' ? 1 : series === 'batch3' ? 3 : 2}.`}</small></div>
+        <div><label>Batch<select value={series} aria-describedby={`${name}-batch`} disabled={!comparison && mode === 'speedup'} onChange={event => setBatch(event.currentTarget.value === 'create' ? 'create' : event.currentTarget.value === 'batch3' ? 'batch3' : 'incremental')}><option value="create">Batch 1</option><option value="incremental">Batch 2</option>{comparison && pairedKeys({ batches }).includes('batch3') && <option value="batch3">Batch 3</option>}</select></label><small id={`${name}-batch`}>{!comparison && mode === 'speedup' ? 'Same-family comparisons use Batch 2.' : `Recorded model execution in Batch ${series === 'create' ? 1 : series === 'batch3' ? 3 : 2}.`}</small></div>
         <div><label>Sort models<select value={sort} aria-describedby={`${name}-sort`} onChange={event => {
           const next = event.currentTarget.value as SortMode;
           setSort(next); setOrder(next === 'name' ? 'asc' : 'desc');
@@ -419,7 +420,7 @@ export function HeatmapView({ sf, project, commits, limit, models, runs, fleet, 
         <h2 id={`${name}-detail`}>{detail.row.model?.name ?? detail.row.project}</h2><p>{detail.row.model ? `${detail.row.project} · ` : ''}{commitLabel(detail.commit)}</p>
         <dl><dt>{seriesLabels[series]}</dt><dd>{time(detail.cell.seconds)}</dd><dt>{comparison ? 'Change vs main' : 'Comparison'}</dt><dd>{comparisonText(detail.cell, comparison ? 'history' : mode)}</dd>
           {detail.cell.failed && <><dt>Status</dt><dd>{detail.cell.state ?? 'failed'}</dd></>}
-          {detail.row.model ? (comparison ? pairedSeriesKeys : seriesKeys).map(key => {
+          {detail.row.model ? (comparison ? pairedKeys({ batches }) : seriesKeys).map(key => {
             const sample = detail.row.model?.samples.get(detail.commit.id)?.[key];
             return sample && <div key={key}><dt>{seriesLabels[key]}</dt><dd>{time(sample.seconds)} · {sample.status}{sample.mode ? ` · ${sample.mode}` : ''}<ModelParity evidence={sample} /></dd></div>;
           }) : <><dt>Model timings recorded</dt><dd>{detail.cell.coverage ?? 0} / {detail.row.count}</dd></>}

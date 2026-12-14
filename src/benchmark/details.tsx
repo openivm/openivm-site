@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Dataset, Row, Run, Section } from './data.ts';
-import { batchDuration, date, engineInfo, failureMessage, findings, median, seconds, signed, succeeded, summarize } from './metrics.ts';
+import { batchDuration, batchLabel, batchScope, date, engineInfo, failureMessage, findings, median, seconds, signed, succeeded, summarize } from './metrics.ts';
 import { epoch, runFilter, runIdentity } from './data.ts';
 import type { Batch } from './data.ts';
 import { EngineIcon, EngineMarker } from './engine-icon.tsx';
@@ -194,13 +194,17 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
   const previous = [...runs].reverse().find(r => r.committed_at < run.committed_at && r.workload === run.workload);
   const priorResources = useSection(dataset, 'resource', engine ? previous : undefined);
   const comparison = useSection(dataset, 'model', engine ? previous : undefined);
-  const batch = Number(filters.get('batch')) || 3;
+  const plan = batchScope(runs.filter(r => r.committed_at >= from || r === run), archive.rows);
+  const coverageBatch = plan.refresh.at(-1);
+  const skippedRefresh = plan.refresh.find(n => plan.skipped(run, n));
+  const batch = Number(filters.get('batch')) || plan.plan(run).at(-1)!;
   const current = details.rows.filter(r => r.engine === engine);
-  const thirdBatch = current.find(r => r.batch === 3);
-  const incrementalCount = num(thirdBatch?.models_incremental);
-  const modelCount = num(thirdBatch?.models_total);
-  const failedCount = num(thirdBatch?.models_failed);
+  const lastBatch = current.find(r => r.batch === coverageBatch);
+  const incrementalCount = num(lastBatch?.models_incremental);
+  const modelCount = num(lastBatch?.models_total);
+  const failedCount = num(lastBatch?.models_failed);
   const selectedBatch = current.find(r => r.batch === batch);
+  const skippedBatch = !selectedBatch && plan.skipped(run, batch);
   const failure = failureMessage(selectedBatch);
   const active = succeeded(selectedBatch) ? selectedBatch : undefined;
   const runMap = new Map(runs.map(r => [runIdentity(r), r]));
@@ -211,18 +215,19 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
     const before = i ? versions(runs[i - 1]).get(engine) : undefined;
     return version && before && version !== before ? [{ x: r.committed_at, version }] : [];
   });
-  const samples = summarize(runs, archive.rows as Batch[]);
-  const activeFindings = findings(runs, archive.rows as Batch[], runIdentity(run));
+  const samples = summarize(runs, archive.rows as Batch[], 'refresh', plan);
+  const activeFindings = findings(runs, archive.rows as Batch[], runIdentity(run), plan);
   const fleet = engines.map(id => {
     const rows = details.rows.filter(r => r.engine === id);
-    const [first, second, third] = [1, 2, 3].map(batch => rows.find(r => r.batch === batch && succeeded(r)));
-    const values = [first, second, third].map(batchDuration);
+    const measured = (n: number | undefined) => rows.find(r => r.batch === n && succeeded(r));
+    const last = measured(coverageBatch);
+    const values = plan.batches.map(n => batchDuration(measured(n)));
     const trend = samples.find(s => s.engine === id)?.points ?? [];
     const p = trend.find(s => runIdentity(s.run) === runIdentity(run));
-    const cpu = [second, third].map(r => num(r?.compute_cpu_time_s));
-    return { id, values, point: p, trend: trend.filter(p => p.run.committed_at >= from), third,
-      metrics: [batchDuration(first), p?.value, cpu.every(v => v !== undefined) ? cpu[0]! + cpu[1]! : undefined,
-        num(third?.peak_memory_mb), num(third?.helper_over_visible), num(third?.models_incremental)] };
+    const cpu = plan.refresh.map(n => num(measured(n)?.compute_cpu_time_s));
+    return { id, values, point: p, trend: trend.filter(p => p.run.committed_at >= from), last, skipped: rows.length ? skippedRefresh : undefined,
+      metrics: [batchDuration(measured(1)), p?.value, cpu.length && cpu.every((v): v is number => v !== undefined) ? cpu.reduce((a, b) => a + b) : undefined,
+        num(last?.peak_memory_mb), num(last?.helper_over_visible), num(last?.models_incremental)] };
   });
   const scopedModels = (rows: Row[]) => rows.filter(r => r.engine === engine && r.batch === batch);
   const oldModels = scopedModels(comparison.rows);
@@ -265,25 +270,25 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
         </select>{versions(run).get(engine) && <span class="badge">v{versions(run).get(engine)}</span>}
         <a class="control" href={nav('signals', { engine, commit: runIdentity(run) })}>Logs and signals →</a>
       </div> : <div class="fleet-grid">{fleet.filter(f => visible.includes(f.id)).map(f => {
-        const { id, point, trend, third } = f;
-        const total = num(third?.models_total), inc = num(third?.models_incremental);
+        const { id, point, trend, last, skipped } = f;
+        const total = num(last?.models_total), inc = num(last?.models_incremental);
         const max = Math.max(.01, ...f.values.filter(n => n !== undefined)), peak = Math.max(.01, ...trend.map(p => p.value));
         const delta = point?.delta;
         const signalCount = activeFindings.filter(s => s.engine === id).length;
         return <a class="fleet-card" style={{ '--engine': engineInfo(id)[2] }} href={nav('engines', { engine: id })} key={id}><div class="fleet-heading"><EngineTag id={id} />{versions(run).get(id) && <span class="badge">v{versions(run).get(id)}</span>}</div>
-          <div class="fleet-heading"><div class="reading"><strong>{point ? seconds(point.value) : '—'}</strong><span>s · batches 2 + 3</span></div><b class={`delta ${delta === undefined ? 'flat' : delta > 0 ? 'slow' : 'fast'}`}>{fmtDelta(delta)}</b></div>
-          <div class="fleet-history"><svg class="fleet-spark" viewBox="0 0 160 25" preserveAspectRatio="none" aria-label="Combined duration history, batches 2 and 3"><polyline class="plot-line" fill="none" stroke="var(--engine)" vector-effect="non-scaling-stroke" points={trend.map((p,i) => `${i * 160 / Math.max(1, trend.length - 1)},${24 - p.value / peak * 22}`).join(' ')} /></svg>
+          <div class="fleet-heading"><div class="reading"><strong>{point ? seconds(point.value) : '—'}</strong><span>{skipped ? `B${skipped} skipped by request` : `s · ${batchLabel(plan.refresh).toLowerCase()}`}</span></div><b class={`delta ${delta === undefined ? 'flat' : delta > 0 ? 'slow' : 'fast'}`}>{fmtDelta(delta)}</b></div>
+          <div class="fleet-history"><svg class="fleet-spark" viewBox="0 0 160 25" preserveAspectRatio="none" aria-label={plan.refresh.length > 1 ? `Combined duration history, batches ${plan.refresh.join(' and ')}` : `Duration history, batch ${plan.refresh.join('')}`}><polyline class="plot-line" fill="none" stroke="var(--engine)" vector-effect="non-scaling-stroke" points={trend.map((p,i) => `${i * 160 / Math.max(1, trend.length - 1)},${24 - p.value / peak * 22}`).join(' ')} /></svg>
             {trend.length > 0 && <span class="fleet-marker" style={{ left: `${151 / 160 * 100}%`, top: `${Math.max(10, Math.min(15, 24 - trend.at(-1)!.value / peak * 22))}px` }}><EngineIcon id={id} /></span>}
           </div>
-          <div class="fleet-batches">{f.values.map((n,i) => <div key={i} title={`Batch ${i + 1} · ${fmt(n,'s')}`}><span>B{i + 1}</span><div class="bar-track">{n !== undefined && <i style={{width:`${100*n/max}%`}} />}</div></div>)}</div>
-          <div class="fleet-heading muted"><span>{fmt(num(third?.peak_memory_mb), 'MB')} peak</span><span>{signalCount} {signalCount === 1 ? 'signal' : 'signals'}</span></div>
-          <div class="fleet-heading muted"><span>{inc === undefined || total === undefined ? 'Coverage not recorded' : isFullRefreshBaseline(id, inc) ? 'n/a · full refresh' : `${inc} / ${total} incremental`}</span><span class="fleet-arrow">→</span></div>
+          <div class="fleet-batches">{f.values.map((n,i) => <div key={i} title={`Batch ${plan.batches[i]} · ${n === undefined && plan.skipped(run, plan.batches[i]) ? 'Skipped by request' : fmt(n,'s')}`}><span>B{plan.batches[i]}</span><div class="bar-track">{n !== undefined && <i style={{width:`${100*n/max}%`}} />}</div></div>)}</div>
+          <div class="fleet-heading muted"><span>{fmt(num(last?.peak_memory_mb), 'MB')} peak</span><span>{signalCount} {signalCount === 1 ? 'signal' : 'signals'}</span></div>
+          <div class="fleet-heading muted"><span>{inc === undefined || total === undefined ? skipped ? `B${skipped} skipped by request` : 'Coverage not recorded' : isFullRefreshBaseline(id, inc) ? 'n/a · full refresh' : `${inc} / ${total} incremental`}</span><span class="fleet-arrow">→</span></div>
           {inc !== undefined && total !== undefined && <div class="bar-track"><i style={{width:`${total ? inc / total * 100 : 0}%`}} /></div>}
         </a>;
       })}</div>}
       <ReadState state={details} />
     </Panel>
-    {!engine && <Panel title="Fleet comparison" note="Batch 1 initial load · batches 2 + 3 refresh and CPU · batch 3 resource and coverage">
+    {!engine && <Panel title="Fleet comparison" note={`Batch 1 initial load · ${batchLabel(plan.refresh).toLowerCase()} refresh and CPU · batch ${coverageBatch} resource and coverage`}>
       <ReadState state={archive} />
       <div class="detail-controls">{[['spark-openivm','spark'],['duckdb-openivm','duckdb']].flatMap(([a,b]) => {
         const x = fleet.find(f=>f.id===a)?.point?.value, y = fleet.find(f=>f.id===b)?.point?.value;
@@ -292,21 +297,21 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
       <div class="table-wrap"><table class="data-table fleet-table"><thead><tr>{['Engine','Initial load','Incremental refresh','CPU time','Peak memory','Helper / visible','Coverage'].map(k => <th key={k}>{k}</th>)}</tr></thead><tbody>
       {fleet.filter(f=>visible.includes(f.id)).map(f=><tr key={f.id}><th><a href={nav('engines',{engine:f.id})}><EngineTag id={f.id}/></a></th>{f.metrics.map((n,i)=>{
         const fullRefresh = i === 5 && isFullRefreshBaseline(f.id, n);
-        return <td key={i}>{n === undefined || (i === 4 && n === 0) || fullRefresh ? <span class="muted">{fullRefresh ? 'n/a · full refresh' : '—'}</span>
+        return <td key={i}>{n === undefined || (i === 4 && n === 0) || fullRefresh ? <span class="muted">{fullRefresh ? 'n/a · full refresh' : n === undefined && i > 0 && f.skipped ? 'Skipped by request' : '—'}</span>
           : <><span>{fmt(n,['s','s','CPU s','MB','×','models'][i])}</span><div class="bar-track"><i style={{width:`${100*n/Math.max(.00001,...fleet.map(e=>e.metrics[i]??0))}%`,background:engineInfo(f.id)[2]}}/></div></>}</td>;
       })}</tr>)}
       </tbody></table></div>
     </Panel>}
     {engine && <>
       <EngineRuntime run={run} engine={engine} />
-      <div class="detail-pair"><Panel title="Duration by commit" note="Wall clock · dashed marker = version change"><ReadState state={archive} /><div class="detail-controls"><div class="segments small"><button aria-pressed={!log} onClick={()=>setLog(false)}>Linear</button><button aria-pressed={log} onClick={()=>setLog(true)}>Log scale</button></div></div><Plot label="Batch durations over time" unit="s" time log={log} marks={versionMarks} sets={trend('duration_s', [1, 2, 3])} /></Panel>
-        <Panel title="Incremental coverage over time" note="Batch 3 · model count"><ReadState state={archive} /><Plot label="Incremental model coverage" unit="models" time step limit={Math.max(1, ...history.map(r=>num(r.models_total)??0))} sets={trend('models_incremental', [3])} />
+      <div class="detail-pair"><Panel title="Duration by commit" note="Wall clock · dashed marker = version change"><ReadState state={archive} /><div class="detail-controls"><div class="segments small"><button aria-pressed={!log} onClick={()=>setLog(false)}>Linear</button><button aria-pressed={log} onClick={()=>setLog(true)}>Log scale</button></div></div><Plot label="Batch durations over time" unit="s" time log={log} marks={versionMarks} sets={trend('duration_s', plan.batches)} /></Panel>
+        <Panel title="Incremental coverage over time" note={`Batch ${coverageBatch} · model count`}><ReadState state={archive} /><Plot label="Incremental model coverage" unit="models" time step limit={Math.max(1, ...history.map(r=>num(r.models_total)??0))} sets={trend('models_incremental', plan.refresh.slice(-1))} />
         {incrementalCount !== undefined && modelCount !== undefined && failedCount !== undefined &&
           <Breakdown values={[[incrementalCount,'Incremental','#159375'],[Math.max(0,modelCount-incrementalCount-failedCount),'Full refresh','#b78032'],[failedCount,'Failed','#c43957']]} unit="models" />}</Panel></div>
       <Panel title="Batch measurements" note="Select a batch to scope the evidence">
         <div class="detail-controls">{[...new Set(current.map(r => Number(r.batch)))].sort((a,b) => a-b).map(n => <a class={`control${n === batch ? ' current' : ''}`} key={n} href={nav('engines', { batch: `${n}` })}>Batch {n}</a>)}</div>
         {failure && <p class="empty batch-failure-message"><strong class="red">Failed:</strong> {failure}</p>}
-        <div class="fact-grid">{[
+        {skippedBatch ? <p class="empty">B{batch} skipped by request.</p> : <div class="fact-grid">{[
           ['Duration','duration_s','s'], ['CPU time','compute_cpu_time_s','CPU s'], ['Peak memory','peak_memory_mb','MB'],
           ['Helper / visible','helper_over_visible','×'], ['Visible output','visible_output_bytes','B'], ['Helper state','helper_data_bytes','B'],
         ].map(([label, field, unit]) => {
@@ -314,7 +319,7 @@ export function Engines({ dataset, runs, run, filters, nav, engines, from, query
           const value = (field === 'helper_over_visible' || field === 'helper_data_bytes') && (measurement === 0 || measurement === 0n) ? undefined : measurement;
           const diff = pct(typeof value === 'bigint' ? Number(value) : num(value), reference(field));
           return <div key={field}><small>{label}</small><strong>{fmt(value,unit)}</strong><span class={`tile-delta ${diff === undefined ? 'muted' : diff > 0 ? 'red' : 'green'}`}>{diff === undefined ? 'No comparable baseline' : `${signed(diff)} vs trailing median`}</span></div>;
-        })}</div>
+        })}</div>}
         <Breakdown values={[[Number(active?.visible_output_bytes??0),'Visible output','#128578'],[Number(active?.helper_data_bytes??0),'Helper state','#8255ad'],[Number(active?.metadata_bytes??0),'Metadata','#8799a6']]} unit="B" hideZero />
       </Panel>
       {dataset.report.panels.has('resource') && <div class="detail-pair">
@@ -343,7 +348,9 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
     ? comparable.find(r => r.committed_at < run.committed_at && (choice !== 'main' || r.branch === 'main'))
     : comparable.find(r => runIdentity(r) === choice);
   const engine = filters.get('engine') ?? engines[0] ?? '';
-  const batch = Number(filters.get('batch')) || 3;
+  const planned = batchScope(runs.filter(r => r.committed_at >= from || r === run), history.rows);
+  const skippedRefresh = (r: Run) => planned.refresh.find(n => planned.skipped(r, n));
+  const batch = Number(filters.get('batch')) || planned.plan(run).at(-1)!;
   const models = useSection(dataset, 'model', detail ? run : undefined);
   const baseline = useSection(dataset, 'model', detail ? other : undefined);
   const lineage = useSection(dataset, 'lineage', detail ? run : undefined);
@@ -355,8 +362,8 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
   }
   const refresh = (sha: string, id: string) => {
     const rows = grouped.get(sha);
-    const a = batchDuration(rows?.get(`${id}:2`)), b = batchDuration(rows?.get(`${id}:3`));
-    return a === undefined || b === undefined ? undefined : a + b;
+    const values = planned.refresh.map(n => batchDuration(rows?.get(`${id}:${n}`)));
+    return values.length && values.every((v): v is number => v !== undefined) ? values.reduce((a, b) => a + b) : undefined;
   };
   const branch = filters.get('branch') ?? '';
   const visible = [...runs].reverse().filter(r => r.committed_at >= from && (!branch || (branch === 'main' ? r.branch === 'main' : r.pr_number != null))
@@ -366,10 +373,11 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
   for (const r of runs) {
     const prev = latestWorkload.get(r.workload);
     if (prev) previousByCommit.set(runIdentity(r), prev);
-    latestWorkload.set(r.workload, r);
+    if (skippedRefresh(r) === undefined) latestWorkload.set(r.workload, r);
   }
   const scope = (rows: Row[]) => rows.filter(r => r.engine === engine && r.batch === batch);
-  const batchNumbers = [...new Set([...(grouped.get(runIdentity(run))?.values() ?? [])].map(r => Number(r.batch)))].sort((a,b)=>a-b);
+  const batchNumbers = [...new Set([...[...(grouped.get(runIdentity(run))?.values() ?? [])].map(r => Number(r.batch)),
+    ...planned.batches.filter(n => planned.skipped(run, n))])].sort((a,b)=>a-b);
   const selectedFailure = failureMessage(grouped.get(runIdentity(run))?.get(`${engine}:${batch}`));
   const tone = (d: number | undefined) => d === undefined ? 'missing' : d >= 6 ? 'slow' : d <= -6 ? 'fast' : 'steady';
   const tint = (d:number|undefined) => ({'--strength':`${Math.min(32,8+Math.abs(d??0)*.55)}%`});
@@ -382,7 +390,7 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
       <div><small>Pull request</small>{runLink && pr ? <a href={`${new URL(runLink).origin}${new URL(runLink).pathname.split('/actions/runs/')[0]}/pull/${pr}`} target="_blank" rel="noopener noreferrer">#{pr} ↗</a> : <strong>{pr ? `#${pr}` : '—'}</strong>}</div>
       <div><small>Workflow run</small>{runLink ? <a href={runLink} target="_blank" rel="noopener noreferrer">GitHub run ↗</a> : <strong>{text(run.run_id)}</strong>}</div>
     </div><div class="detail-controls">{[...versions(run)].filter(([id]) => !dataset.engineScope || dataset.engineScope.has(id)).map(([id,version])=><span class="badge" key={id}><EngineIcon id={id} /> {engineInfo(id)[0]} · {version}</span>)}</div>
-  </Panel>}<Panel title={detail ? 'Engine × batch' : 'Published commits'} note={detail ? 'Wall clock · change vs comparison commit' : `${visible.length} in scope · batches 2 + 3 delta vs previous comparable commit`}>
+  </Panel>}<Panel title={detail ? 'Engine × batch' : 'Published commits'} note={detail ? 'Wall clock · change vs comparison commit' : `${visible.length} in scope · ${batchLabel(planned.refresh).toLowerCase()} delta vs previous comparable commit`}>
     <ReadState state={history} />
     {detail ? <><div class="detail-controls"><a class="control" href={nav('commits', { commit: '', compare: '' })}>All commits</a>
       <label class="inline-field">Compare against <select value={choice} onChange={e => { location.hash = nav('commits', { compare: e.currentTarget.value }); }}>
@@ -396,12 +404,13 @@ export function Commits({ dataset, runs, run, filters, nav, engines, from, query
         const failure = failureMessage(row);
         const value = batchDuration(row);
         const delta = pct(value, batchDuration(other ? grouped.get(runIdentity(other))?.get(k) : undefined));
+        if (!row && planned.skipped(run, n)) return <td key={n}><span class="heat-cell matrix-cell missing">Skipped by request</span></td>;
         return <td key={n}><a class={`heat-cell matrix-cell ${tone(delta)}${id === engine && n === batch ? ' selected' : ''}`} style={tint(delta)} href={nav('commits', { engine: id, batch: `${n}` })}>{failure ? <strong class="red">Failed</strong> : <>{fmt(value, 's')} <small>{delta && Math.abs(delta)>=.5 ? delta > 0 ? '↑ ' : '↓ ' : ''}{fmtDelta(delta)}</small></>}</a></td>;
       })}</tr>)}
     </tbody></table></div></> : <><div class="detail-controls"><div class="segments small" aria-label="Branch type">{[['','All'],['main','Main'],['pr','Pull requests']].map(([key,title])=><a key={key} class={key===branch?'current':''} aria-current={key===branch?'true':undefined} href={nav('commits',{branch:key})}>{title}</a>)}</div></div>
     <div class="table-wrap"><table class="data-table commit-list"><thead><tr><th>Commit</th><th>Author</th><th>Branch</th><th>PR</th><th>UTC day</th>
       {engines.map(id => <th key={id} title={engineInfo(id)[0]} aria-label={engineInfo(id)[0]}><EngineIcon id={id} /></th>)}</tr></thead><tbody>
-      {visible.map(r => <tr key={runIdentity(r)}><th><a href={nav('commits', { commit: runIdentity(r) })}><code>{short(r.commit_sha)}</code> {r.subject}{r.execution_id && <small> · {r.execution_id}</small>}</a></th><td>{r.author}</td><td><span class="branch-name" title={r.branch}>{r.branch}</span></td><td>{r.pr_number ? `#${r.pr_number}` : '—'}</td><td>{date(r.committed_at)}</td>{engines.map(id => {
+      {visible.map(r => <tr key={runIdentity(r)}><th><a href={nav('commits', { commit: runIdentity(r) })}><code>{short(r.commit_sha)}</code> {r.subject}{r.execution_id && <small> · {r.execution_id}</small>}</a></th><td>{r.author}</td><td><span class="branch-name" title={r.branch}>{r.branch}</span></td><td>{r.pr_number ? `#${r.pr_number}` : '—'}</td><td>{date(r.committed_at)}</td>{skippedRefresh(r) !== undefined ? engines.map(id => <td key={id}><span class="heat-cell missing" title={`B${skippedRefresh(r)} skipped by request`} aria-label={`B${skippedRefresh(r)} skipped by request`}>skip</span></td>) : engines.map(id => {
         const prior = previousByCommit.get(runIdentity(r));
         const delta = pct(refresh(runIdentity(r), id), prior ? refresh(runIdentity(prior), id) : undefined);
         return <td key={id}><span class={`heat-cell ${tone(delta)}`} style={tint(delta)}>{fmtDelta(delta)}</span></td>;

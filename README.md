@@ -44,7 +44,7 @@ published engine coverage varies by scale.
 - **All Engines** (`/benchmark/#all/overview`) retains the production Overview, Engines and Commits pages.
   The three batch charts retain their original scaling and interactions. The full-width heatmap has one
   column per plotted commit, including multiple commits on the same UTC day, aligned to the same plot
-  coordinates. It retains combined Batches 2+3 by default; select an individual batch to inspect its matching trend.
+  coordinates. It retains the combined refresh batches (Batches 2+3, or Batch 2 alone when no run in scope planned Batch 3) by default; select an individual batch to inspect its matching trend.
   Row trends show the corresponding duration; color compares with the prior ten comparable commits
   (at least three successful observations). Active signals, Heuristics and Signals are removed.
   Opaque, bold cell labels show rounded signed percentages without the `%` suffix; they hide when the
@@ -62,7 +62,7 @@ published engine coverage varies by scale.
   `fd097e768564cd9c0f982f127c7728c1c2b21bb7`; adapted files are under `src/benchmark/openivm/`.
   Both views use Inter and matching content gutters. The benchmark stays dark/purple regardless of old saved theme preferences.
   The metadata dock fades between views, reserves bottom space, and retains its height and collapsed state.
-  The selected model's full-width history matrix compares OpenIVM Batches 1, 2 and 3 with the matching
+  The selected model's full-width history matrix compares the OpenIVM batches in scope (Batches 1, 2 and, when planned, 3) with the matching
   baseline Spark or DuckDB Batch 2. Every measured cell has a thin horizontal duration bar beneath its
   number, using one zero-based raw-seconds scale across all four rows and displayed commits.
   Bars retain that seconds scale in percent mode; cell heat colors still compare against the row median.
@@ -127,10 +127,35 @@ All run-owned sections use `execution_id` when present, with SHA fallback only f
 Legacy SHA links resolve only when unambiguous. Per-model matches use exact `model_id` and batch.
 
 The paired matrices, mini histories and query heatmap compare against **main**, not a history median.
-E2E is the sum of successful engine Batches 1, 2 and 3, not workflow elapsed time or summed model time.
-All raw deltas remain visible. Display signals require **more than 15% AND 1 second per query**, or
-**more than 15% AND 5 seconds for E2E**. These single-pass margins are not statistical confidence and
-do not gate CI. Failed/missing observations and zero-reference percentages remain explicit.
+E2E is the sum of successful engine batches in the run's batch plan, not workflow elapsed time or summed
+model time. Comparisons are factual: every nonzero difference is shown as shorter or longer with its signed
+seconds and percentage of main; exactly equal values are marked equal. No threshold, margin or significance
+test is applied, and nothing gates CI. Failed/missing observations and zero-reference percentages remain explicit.
+
+#### Batch plans
+
+Batch 1 is the full load and Batch 2 the first incremental batch; Batch 3 is optional. A producer records the
+requested batches as `"batches": [1, 2]` or `[1, 2, 3]` in the run row's `engine_config_json`, and
+`batch_insert_pct_json` lists only the executed batches. A file without the key is read as `[1, 2, 3]`.
+A batch excluded by a recorded request reads **skipped by request**; a requested batch without rows stays
+missing and makes E2E unavailable rather than a shortened success. When every run in view omits Batch 3,
+the site reads as a two-batch benchmark with no Batch 3 rows. When two compared runs have different plans,
+the total covers only the shared batches and is labelled **Shared-scope total**.
+
+#### Diffing two runs
+
+`#openivm/diff` superimposes two runs: each query's run A and run B durations sit in one dotted capsule
+with an arrow from A to B, per batch, alongside E2E and batch totals, a sortable query table and a
+provenance diff that highlights only the differing facts. Click a run to make it A; Shift+click makes it B.
+A paired file opens with main as A and PR as B. Repeat `?data=` to union several Parquet files; each
+file's runs are tagged `f1`, `f2`, ... so identical commits stay distinct:
+
+```text
+https://openivm.org/benchmark/?data=<URL-encoded file 1>&data=<URL-encoded file 2>#openivm/diff?sf=100&a=f1:execution:<id>&b=f2:execution:<id>
+```
+
+The hash also keeps `pin` (selected query), `only` (shorter/longer/equal/unpaired), `order` (`change` or
+`name`) and `scale=linear`, so a link reproduces the exact view.
 
 Run metadata shows recorded job/runner identity, host capacity, configured limits, runtime versions,
 native source pins, input/config hashes, artifacts and execution protocol. Native commit links use

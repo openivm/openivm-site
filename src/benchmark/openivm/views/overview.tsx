@@ -1,5 +1,6 @@
 import type { RunRow, Snapshot } from '../data/api';
-import { displayMargin } from '../../comparison';
+import { directionLabel, measuredDirection } from '../../comparison';
+import { batchList } from '../../diff';
 import { useLabels } from '../labels';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CSSProperties, KeyboardEvent } from 'preact/compat';
@@ -7,7 +8,7 @@ import { href } from '../app/routes.js';
 import { CommitMatrix } from '../heatmap/CommitMatrix.js';
 import type { MachineBadgeData } from '../heatmap/CommitMatrix.js';
 import { commitStamp, signed, timing, tone } from '../heatmap/timing-matrix.js';
-import { durationChange, heatStrength, medianRow, pairedSeriesKeys, percentHeatCap, referenceRow, secondsOf, seriesKeys } from '../heatmap/metrics.js';
+import { durationChange, heatStrength, medianRow, modelKeys, pairedKeys, pairedSeriesKeys, percentHeatCap, referenceRow, secondsOf, seriesKeys } from '../heatmap/metrics.js';
 import type { SeriesKey, TrendData, TrendModel } from '../heatmap/metrics.js';
 import { ModelParity, RunParity } from './parity.js';
 import './overview.css';
@@ -80,19 +81,19 @@ export function PairedWallClock({ data }: { data: Snapshot }) {
   const { change, percent } = durationChange(main?.value, pr?.value);
   const validation = data.runs.find(run => run.id === comparison.main)?.raw.validation_status;
   const maximum = Math.max(main?.value ?? 0, pr?.value ?? 0);
+  const shared = data.totalBatches.length === data.batches.length;
   const width = (seconds: number) => `${maximum ? 100 * seconds / maximum : 0}%`;
   return <section className="panel overview-wall overview-paired-wall" aria-labelledby="wall-title">
-    <div className="overview-wall-header"><p className="eyebrow">Timed E2E / Batches 1 + 2 + 3</p>
+    <div className="overview-wall-header"><p className="eyebrow">{shared ? 'Timed E2E' : 'Shared-scope total'} / Batch {batchList(data.totalBatches)}</p>
       <span className="pill">{validation === 'not_run' ? 'Parity validation not run' : validation === 'passed' ? 'Recorded parity validation passed' : 'Parity: Data not available yet'}</span>
     </div>
     <h2 id="wall-title">Spark OpenIVM: main vs PR</h2>
     <strong className="overview-wall-change" aria-live="polite">
       {change === undefined ? 'E2E comparison unavailable' : <>
         <u className={tone(change).trim()}>{signed(change, ' s')}</u> · <u className={tone(percent).trim()}>{percent === undefined ? 'Percentage unavailable' : signed(percent, '%')}</u>
-        {' · '}{displayMargin(main?.durations, pr?.durations, 5)}
       </>}
     </strong>
-    <p className="overview-note">PR minus main. Sum of the three timed engine batches, not elapsed workflow time or summed model time. Setup, warm-up, builds, rendering and publication are excluded.</p>
+    <p className="overview-note">PR minus main. Sum of timed engine Batch {batchList(data.totalBatches)}, not elapsed workflow time or summed model time. Setup, warm-up, builds, rendering and publication are excluded.{shared ? '' : ` Only the batches both runs planned are summed; Batch ${batchList(data.batches.filter(batch => !data.totalBatches.includes(batch)))} is left out.`}</p>
     <div className="overview-wall-matchup">
       {([['Main', main], ['PR', pr]] as const).map(([label, total]) => <div className="overview-wall-contender" key={label}>
         <small>{label === 'Main' ? 'Reference' : 'Candidate'}</small><span>{label} · Spark OpenIVM</span><strong>{timing(total?.value)}</strong>
@@ -102,7 +103,7 @@ export function PairedWallClock({ data }: { data: Snapshot }) {
         </span> : <p className="overview-note" role="status">{total?.note ?? 'No complete engine timings'}</p>}
       </div>)}
     </div>
-    <p className="overview-note">Bars share a zero baseline; dotted outline is main. One measured pass per role, main then PR. Signals require both &gt;15% and &gt;5 s; these display margins are not statistical confidence.</p>
+    <p className="overview-note">Bars share a zero baseline; dotted outline is main. One measured pass per role, main then PR. Every nonzero difference is shown, with no threshold applied.</p>
   </section>;
 }
 
@@ -133,7 +134,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
 }) {
   const { phaseLabels } = useLabels();
   const paired = data.comparison;
-  const phaseOptions = (paired ? pairedSeriesKeys : seriesKeys).map(phase => <option key={phase} value={phase}>{phaseLabels[phase]}</option>);
+  const phaseOptions = (paired ? pairedKeys(data) : seriesKeys).map(phase => <option key={phase} value={phase}>{phaseLabels[phase]}</option>);
   const [query, setQuery] = useState('');
   const [material, setMaterial] = useState('');
   const [first, setFirst] = useState<SeriesKey>('spark');
@@ -248,14 +249,14 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
       <p className="overview-note">{models.length} / {current.length} models</p>
     </div>
     <p className="overview-note">{firstLabel} → {secondLabel}. A negative change means the second run is faster.</p>
-    <p className="overview-note">{paired ? 'Mini heatmaps show main then PR, relative to main. Signals require both >15% and >1 s; all raw differences remain visible.' : 'Mini heatmaps run oldest to newest. Green is faster than the model’s median for that phase, red is slower.'} The outline marks the selected run. Select a row to zoom in.</p>
+    <p className="overview-note">{paired ? 'Mini heatmaps show main then PR, relative to main; every raw difference is visible.' : 'Mini heatmaps run oldest to newest. Green is faster than the model’s median for that phase, red is slower.'} The outline marks the selected run. Select a row to zoom in.</p>
     <div className="overview-results" aria-label="Model results">{ranked.map(item =>
       <button key={item.model.id} type="button" className="overview-model-row" aria-pressed={chosen === item.model} aria-controls="overview-model-detail" onClick={() => choose(item.model)}>
         <strong>{item.model.name}<ModelParity evidence={item.model.samples.get(selected)?.incremental ?? item.model.samples.get(selected)?.spark} /></strong>{seriesCell(item.model, item.a, firstPhase, firstRun, firstLabel)}{seriesCell(item.model, item.b, secondPhase, secondRun, secondLabel)}
         <span className={`overview-model-change${tone(item.change)}`} style={{ '--heat': `${heatStrength(magnitude(item), extent)}%` } as CSSProperties}>
           <small>Change</small>{signed(magnitude(item), percent ? '%' : ' s')}
         </span>
-        <span><small>{paired ? 'Single-pass signal' : 'Second batch mode'}</small>{paired ? displayMargin(item.a, item.b) : item.mode ?? 'Not recorded'}</span>
+        <span><small>{paired ? 'PR vs main' : 'Second batch mode'}</small>{paired ? directionLabel(measuredDirection(item.a, item.b)) : item.mode ?? 'Not recorded'}</span>
       </button>)}</div>
     <div id="overview-model-detail" className="panel overview-detail">
       <h3 ref={detailHeading} tabIndex={-1}>Selected model</h3>
@@ -265,7 +266,7 @@ export function ModelExplorer({ data, selected, select, machinesByRun }: {
           ? [measurement.kind, measurement.status, measurement.mode].filter(Boolean).map(value => ` · ${value}`).join('')
           : ' · Not recorded for this run'}</p>
         <CommitMatrix model title="Model duration by commit" baseline={paired ? 'Each row compares this exact model and batch against main.' : 'Each row’s baseline is this model’s median successful duration for that phase across the displayed commits.'}
-          phases={paired ? pairedSeriesKeys : undefined} referenceId={paired?.main}
+          phases={paired ? pairedKeys(data) : modelKeys(data)} referenceId={paired?.main}
           commits={data.commits} selected={selected} select={selectCommit} machinesByRun={machinesByRun}
           batch3={id => chosen.samples.get(id)?.batch3}
           duration={(id, phase) => secondsOf(chosen.samples.get(id)?.[phase])}

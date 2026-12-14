@@ -42,7 +42,7 @@ type DurationGuide = { column: number; left: number; top: number; width: number;
 export function CommitMatrix({ title, baseline, commits, selected, select, duration: phaseDuration, state: phaseState, notice, runLinks, machinesByRun, batch3, phases: phaseOverride, referenceId, model = false, byMachine = false, embedded = false }: {
   state?: (id: string, phase: SeriesKey) => string;
   title: string; baseline: string; commits: TrendCommit[]; selected?: string;
-  select: (id: string) => void; duration: (id: string, phase: SeriesKey) => number | undefined; notice?: string; runLinks?: ReadonlyMap<string, { href: string; runner: string; host: string; parity?: RunRow['parity_status'] }>; model?: boolean;
+  select: (id: string, shift?: boolean) => void; duration: (id: string, phase: SeriesKey) => number | undefined; notice?: string; runLinks?: ReadonlyMap<string, { href: string; runner: string; host: string; parity?: RunRow['parity_status'] }>; model?: boolean;
   machinesByRun: ReadonlyMap<string, MachineBadgeData>;
   batch3?: (id: string) => ModelSample | undefined;
   phases?: readonly SeriesKey[]; referenceId?: string;
@@ -140,7 +140,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
             const number = machinesByRun.get(commit.id)?.number;
             const identity = `${number ? `Machine ${number}: ` : ''}${machine}`;
             return <th scope="col" key={commit.id} ref={active ? activeColumn : undefined} className={active ? 'is-selected' : undefined}>
-              <CommitHeader commit={commit} selected={active} onClick={() => select(commit.id)} />
+              <CommitHeader commit={commit} selected={active} onClick={event => select(commit.id, event.shiftKey)} />
               {run && <RunParity status={run.parity} compact />}
               {run && <a className="transparency-run-link" href={run.href} title={identity} aria-label={`Run details · ${identity}`}>
                 Run details
@@ -163,7 +163,7 @@ export function CommitMatrix({ title, baseline, commits, selected, select, durat
             return <td key={commit.id} className={active ? 'is-selected' : undefined}
               data-duration-highlight={showDurationBars && highlightedColumn === index ? '' : undefined}>
               <TimingCellButton change={value} extent={extent} selected={active} details={label} failed={state?.(commit.id, phase) === 'failed'}
-                aria-pressed={selected === undefined ? undefined : active} onClick={() => select(commit.id)}
+                aria-pressed={selected === undefined ? undefined : active} onClick={event => select(commit.id, event.shiftKey)}
                 onPointerEnter={showDurationBars ? () => setHoveredColumn(index) : undefined}
                 onPointerLeave={showDurationBars ? () => setHoveredColumn(undefined) : undefined}
                 onPointerDown={showDurationBars ? () => setFocusedColumn(undefined) : undefined}

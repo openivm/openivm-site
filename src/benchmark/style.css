@@ -240,7 +240,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; fon
 .fleet-marker .engine-icon { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--engine); background: #171025; }
 .fleet-marker .engine-icon img { width: 12px; height: 12px; transform: none; }
 .fleet-marker .engine-icon-openivm { top: -3px; right: -3px; width: 8px; height: 8px; font-size: 8px; }
-.fleet-batches { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; padding: 7px 0; border-top: 1px solid var(--hair); margin-top: 5px; }
+.fleet-batches { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px; padding: 7px 0; border-top: 1px solid var(--hair); margin-top: 5px; }
 .fleet-batches > div { display: grid; grid-template-columns: auto 1fr; gap: 4px; align-items: center; font-size: 10px; color: var(--muted); }
 .fleet-batches .bar-track i { background: var(--engine); }
 .fleet-table .bar-track { margin-top: 3px; max-width: 115px; height: 4px; }

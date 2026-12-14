@@ -7,6 +7,14 @@ export type SortOrder = 'asc' | 'desc';
 export type SeriesKey = 'create' | 'incremental' | 'spark' | 'batch3';
 export const seriesKeys = ['create', 'incremental', 'spark'] as const satisfies readonly SeriesKey[];
 export const pairedSeriesKeys = ['create', 'incremental', 'batch3'] as const satisfies readonly SeriesKey[];
+/** Paired series for the batches the runs in scope planned: Batch 3 drops out when no run planned it. */
+export const pairedKeys = (data?: Pick<TrendData, 'batches'>): readonly SeriesKey[] =>
+  pairedSeriesKeys.filter(key => key !== 'batch3' || !data?.batches || data.batches.includes(3));
+const modelSeriesKeys = ['create', 'incremental', 'batch3', 'spark'] as const satisfies readonly SeriesKey[];
+const twoBatchModelKeys = ['create', 'incremental', 'spark'] as const satisfies readonly SeriesKey[];
+/** Model-matrix rows for history views: the Batch 3 row appears only when a run in scope planned it. */
+export const modelKeys = (data?: Pick<TrendData, 'batches'>): readonly SeriesKey[] =>
+  pairedKeys(data).includes('batch3') ? modelSeriesKeys : twoBatchModelKeys;
 
 export interface TrendCommit {
   sample: string;
@@ -42,6 +50,7 @@ export interface TrendData {
   projects: string[];
   phases: ReadonlyMap<string, ReadonlyMap<string, Partial<Record<SeriesKey, number>>>>;
   comparison?: ComparisonSelection;
+  batches?: readonly number[];
 }
 
 export const seriesLabels = {

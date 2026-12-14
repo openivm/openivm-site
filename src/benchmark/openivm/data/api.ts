@@ -2,7 +2,7 @@ import type { Row, Run } from '../../data';
 import { epoch, runIdentity } from '../../data.ts';
 import { comparisonSelection, engineTotal } from '../../comparison.ts';
 import type { Comparison, EngineTotal } from '../../comparison.ts';
-import { measurement, timingIndex } from '../../query-metrics.ts';
+import { batchPlan, measurement, sharedBatches, timingIndex } from '../../query-metrics.ts';
 import type { Measurement } from '../../query-metrics';
 import type { Family } from '../labels';
 import type { ModelSample, SeriesKey, TrendData, TrendModel } from '../heatmap/metrics';
@@ -29,6 +29,10 @@ export interface Snapshot extends TrendData {
   runs: RunRow[];
   states: ReadonlyMap<string, Record<SeriesKey, Measurement>>;
   totals: ReadonlyMap<string, EngineTotal>;
+  /** Every batch any run in scope planned, ascending. */
+  batches: number[];
+  /** Batches every run in scope planned; paired totals sum only these. */
+  totalBatches: number[];
 }
 export const rowSampleKey = (run: RunRow) => run.id;
 export const machineKey = (run: RunRow) => run.ambiguous ? undefined : run.runner_name;
@@ -47,6 +51,12 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
   };
   const keys = Object.keys(phases) as SeriesKey[];
   const ids = new Set(raw.map(runIdentity));
+  const plans = new Map(raw.map(run => [runIdentity(run), batchPlan(run, batchesIndex, modelsIndex)]));
+  const planned = [...new Set([...plans.values()].flat())].sort((a, b) => a - b);
+  const totalBatches = sharedBatches(raw, batchesIndex, modelsIndex);
+  // Only a recorded request can drop a batch from a plan; legacy runs keep 1, 2 and 3, so a gap there stays missing.
+  const skipped = (run: Run, key: SeriesKey) => !plans.get(runIdentity(run))?.includes(phases[key][1]);
+  const skippedNote = (key: SeriesKey) => `Batch ${phases[key][1]} skipped by request`;
   const catalog = new Map<string, Row>();
   for (const row of rows) {
     if (ids.has(runIdentity(row)) && typeof row.model_id === 'string'
@@ -57,7 +67,7 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
     samples: new Map(raw.map(run => {
       const sample: Partial<Record<SeriesKey | 'batch3', ModelSample>> = {};
       for (const key of keys) {
-        const result = measurement(modelsIndex, run, ...phases[key], id);
+        const result = skipped(run, key) ? { state: 'skipped' as const, value: undefined, row: undefined } : measurement(modelsIndex, run, ...phases[key], id);
         const row = result.row;
         sample[key] = {
           seconds: result.value, status: result.state === 'ok' ? 'success' : result.state,
@@ -68,12 +78,8 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
       return [runIdentity(run), sample];
     })),
   }));
-  const states = new Map(raw.map(run => [runIdentity(run), {
-    create: measurement(batchesIndex, run, ...phases.create),
-    incremental: measurement(batchesIndex, run, ...phases.incremental),
-    spark: measurement(batchesIndex, run, ...phases.spark),
-    batch3: measurement(batchesIndex, run, ...phases.batch3),
-  }]));
+  const states = new Map(raw.map(run => [runIdentity(run), Object.fromEntries(keys.map(key => [key,
+    skipped(run, key) ? { state: 'skipped', note: skippedNote(key) } as Measurement : measurement(batchesIndex, run, ...phases[key])])) as Record<SeriesKey, Measurement>]));
   const timings = new Map(raw.map(run => [runIdentity(run), Object.fromEntries(
     keys.flatMap(key => {
       const value = states.get(runIdentity(run))?.[key].value;
@@ -84,7 +90,8 @@ export function toSnapshot(runs: Run[], batches: Row[], rows: Row[], family: Fam
     commits: raw.map(run => ({ id: runIdentity(run), sha: run.commit_sha, at: run.committed_at, source: 'cloud', sample: runIdentity(run),
       label: comparison ? run.comparison_role === 'main' ? 'Main' : `PR${run.pr_number ? ` #${run.pr_number}` : ''}` : undefined })),
     projects: raw.length ? [project] : [], models, phases: new Map([[project, timings]]), states,
-    totals: new Map(comparison ? raw.map(run => [runIdentity(run), engineTotal(batchesIndex, run)]) : []),
+    totals: new Map(comparison ? raw.map(run => [runIdentity(run), engineTotal(batchesIndex, run, `${family}-openivm`, totalBatches)]) : []),
+    batches: planned, totalBatches,
     comparison: comparison ? comparisonSelection(comparison) : undefined,
     runs: raw.map((run): RunRow => {
       const engine = `${family}-openivm`, paired = !!comparison;

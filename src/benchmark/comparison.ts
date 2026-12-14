@@ -45,29 +45,27 @@ export function comparisonSelection(comparison: Comparison): ComparisonSelection
   return { id: comparison.id, main: runIdentity(comparison.main), pr: runIdentity(comparison.pr) };
 }
 
-export function engineTotal(index: TimingIndex, run: Run): EngineTotal {
-  const batches = [1, 2, 3].map(batch => measurement(index, run, 'spark-openivm', batch));
+export function engineTotal(index: TimingIndex, run: Run, engine = 'spark-openivm', batchNumbers: readonly number[] = [1, 2, 3]): EngineTotal {
+  const batches = batchNumbers.map(batch => measurement(index, run, engine, batch));
   const unavailable = batches.find(value => value.state !== 'ok');
-  if (unavailable) return { state: unavailable.state, note: batches.map((value, i) => `Batch ${i + 1}: ${value.note}`).join('; ') };
+  if (unavailable) return { state: unavailable.state, note: batches.map((value, i) => `Batch ${batchNumbers[i]}: ${value.note}`).join('; ') };
   const durations = batches.map(batch => batch.value!);
   const { units, exponent } = decimalUnits(durations);
   const value = Number(`${units.reduce((sum, duration) => sum + duration, 0n)}e${exponent}`);
-  return Number.isFinite(value) ? { state: 'ok', value, durations, note: 'Sum of timed engine Batches 1, 2 and 3' }
+  return Number.isFinite(value) ? { state: 'ok', value, durations, note: `Sum of timed engine Batches ${batchNumbers.join(', ').replace(/, (\d+)$/, ' and $1')}` }
     : { state: 'unavailable', note: 'Combined engine duration exceeds the supported numeric range' };
 }
 
-export function displayMargin(reference: number | readonly number[] | undefined, candidate: number | readonly number[] | undefined, absolute = 1) {
-  if (reference === undefined || candidate === undefined) return 'No comparable percentage';
+/** Factual direction of candidate versus reference over the recorded decimal durations; no threshold. */
+export function measuredDirection(reference: number | readonly number[] | undefined, candidate: number | readonly number[] | undefined) {
+  if (reference === undefined || candidate === undefined) return undefined;
   const left = typeof reference === 'number' ? [reference] : reference, right = typeof candidate === 'number' ? [candidate] : candidate;
-  if (!left.length || !right.length || [...left, ...right].some(value => !Number.isFinite(value) || value < 0))
-    return 'No comparable percentage';
-  // Compare the recorded decimal durations, not a percent already perturbed by binary subtraction.
-  const { units } = decimalUnits([...left, ...right, absolute]);
-  const main = units.slice(0, left.length).reduce((sum, value) => sum + value, 0n);
-  const pr = units.slice(left.length, -1).reduce((sum, value) => sum + value, 0n), threshold = units.at(-1)!;
-  if (!main) return 'No comparable percentage';
-  const change = pr - main, magnitude = change < 0n ? -change : change;
-  return magnitude > threshold && magnitude * 100n > main * 15n
-    ? change > 0n ? 'Slower beyond display margin' : 'Faster beyond display margin'
-    : 'Within display margin';
+  if (!left.length || !right.length || [...left, ...right].some(value => !Number.isFinite(value) || value < 0)) return undefined;
+  // Compare the recorded decimal durations, not binary sums that can invent or hide a difference.
+  const { units } = decimalUnits([...left, ...right]);
+  const change = units.slice(left.length).reduce((sum, value) => sum + value, 0n) - units.slice(0, left.length).reduce((sum, value) => sum + value, 0n);
+  return change < 0n ? 'shorter' as const : change > 0n ? 'longer' as const : 'equal' as const;
 }
+
+export const directionLabel = (direction: ReturnType<typeof measuredDirection>) =>
+  direction === 'shorter' ? 'Shorter' : direction === 'longer' ? 'Longer' : direction === 'equal' ? 'Exactly equal' : 'Not comparable';

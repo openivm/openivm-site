@@ -3,8 +3,8 @@ import { useState } from 'preact/hooks';
 import { commitPath, href } from '../../app/routes';
 import { windowCommits } from '../../app/trend-scope';
 import { HeatmapView } from '../../heatmap/HeatmapView';
-import { commitLabel, comparisonText, latestIndex, median, observed, pairedSeriesKeys, rankedModels, secondsOf, seriesLabels, time } from '../../heatmap/metrics';
-import { displayMargin } from '../../../comparison';
+import { commitLabel, comparisonText, latestIndex, median, observed, pairedKeys, rankedModels, secondsOf, seriesLabels, time } from '../../heatmap/metrics';
+import { directionLabel, measuredDirection } from '../../../comparison';
 import type { ModelSample, SeriesKey, TrendCommit } from '../../heatmap/metrics';
 import { useTrendData } from './data';
 import type { TrendScope } from './data';
@@ -59,7 +59,7 @@ export function HeatmapPage(scope: TrendScope) {
   if (!result?.data) return <TrendStatus error={result?.error} waiting={!result} />;
   const { commits, models, runs } = result.data;
   return <HeatmapView sf={scope.sf} commits={commits} limit={scope.limit} models={models} runs={runs} fleet={scope.fleet}
-    localOverlay={scope.localOverlay} params={scope.params} comparison={result.data.comparison}
+    localOverlay={scope.localOverlay} params={scope.params} comparison={result.data.comparison} batches={result.data.batches}
     onSelectCell={(_, __, commit) => scope.selectRun?.(commit.id)} />;
 }
 
@@ -68,10 +68,11 @@ export function ProjectView({ name, ...scope }: TrendScope & { name: string }) {
   const result = useTrendData(scope, name);
   if (!result?.data) return <TrendStatus error={result?.error} waiting={!result} />;
   const { commits: history, phases, projects, models, runs, comparison } = result.data;
+  const paired = pairedKeys(result.data);
   const commits = windowCommits(history, scope.limit);
   if (!projects.includes(name)) return <TrendStatus>No project runs match this scale factor and source.</TrendStatus>;
   const timings = phases.get(name);
-  const plot = seriesFor(commits, (commit, key) => timings?.get(commit.id)?.[key], seriesLabels, comparison ? pairedSeriesKeys : plotKeys);
+  const plot = seriesFor(commits, (commit, key) => timings?.get(commit.id)?.[key], seriesLabels, comparison ? paired : plotKeys);
   const regressions = rankedModels(models, history, 'regression', 'incremental', 'desc', comparison?.main).flatMap(({ model, latest }) =>
     latest?.score !== undefined && latest.score > 0 ? [{ model, latest }] : []).slice(0, 5);
   const reference = commits[latestIndex(commits, 'cloud')] ?? commits.at(-1);
@@ -87,7 +88,7 @@ export function ProjectView({ name, ...scope }: TrendScope & { name: string }) {
       </li>)}</ol> : <p className="trend-empty">No slower Batch 2 models with a comparable baseline.</p>}
     </section>
     <HeatmapView sf={scope.sf} project={name} commits={history} limit={scope.limit} models={models} runs={runs} fleet={scope.fleet}
-      localOverlay={scope.localOverlay} params={scope.params} comparison={comparison}
+      localOverlay={scope.localOverlay} params={scope.params} comparison={comparison} batches={result.data.batches}
       onSelectCell={(_, __, commit) => scope.selectRun?.(commit.id)} />
   </div>;
 }
@@ -110,12 +111,13 @@ export function QueryView({ project, model, ...scope }: TrendScope & { project: 
   const result = useTrendData(scope, project);
   if (!result?.data) return <TrendStatus error={result?.error} waiting={!result} />;
   const { commits: history, models, comparison } = result.data;
+  const paired = pairedKeys(result.data), withBatch3 = paired.includes('batch3');
   const commits = windowCommits(history, scope.limit);
   const entries = models.filter(entry => entry.project === project);
   const byName = entries.filter(entry => entry.name === model);
   const query = entries.find(entry => entry.id === model) ?? (byName.length === 1 ? byName[0] : undefined);
   if (!query) return <TrendStatus>No query history matches this scale factor and source.</TrendStatus>;
-  const plot = seriesFor(commits, (commit, key) => secondsOf(query.samples.get(commit.id)?.[key]), seriesLabels, comparison ? pairedSeriesKeys : plotKeys);
+  const plot = seriesFor(commits, (commit, key) => secondsOf(query.samples.get(commit.id)?.[key]), seriesLabels, comparison ? paired : plotKeys);
   const batch2 = commits.map(commit => query.samples.get(commit.id)?.incremental);
   const observedTimes = batch2.map(secondsOf).filter(observed);
   const latest = observedTimes.at(-1);
@@ -124,17 +126,17 @@ export function QueryView({ project, model, ...scope }: TrendScope & { project: 
     <header className="trend-heading"><a href={href(`project/${encodeURIComponent(project)}`, scope.params)}>← {project}</a><p className="trend-kicker">MODEL · SF{scope.sf}</p>
       <h1>{query.name}</h1><p>{kind ? `${kind} · ` : ''}{commits.length} {comparison ? 'executions' : 'commits'}</p></header>
     {comparison ? <section className="trend-panel">
-      <header className="trend-head"><div><h2>Main / PR changes by batch</h2><p>One measured pass per role. Display margin: more than 15% AND 1 s; no statistical confidence claim.</p></div></header>
+      <header className="trend-head"><div><h2>Main / PR changes by batch</h2><p>One measured pass per role. PR minus main; every nonzero difference is shown, with no threshold applied.</p></div></header>
       <div className="trend-table-scroll" tabIndex={0} role="region" aria-label="Changes by batch"><table className="trend-table">
-        <thead><tr>{['Batch', 'Main', 'PR', 'Difference', 'Difference %', 'Signal'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{pairedSeriesKeys.map(key => {
+        <thead><tr>{['Batch', 'Main', 'PR', 'Difference', 'Difference %', 'PR vs main'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <tbody>{paired.map(key => {
           const main = query.samples.get(comparison.main)?.[key], pr = query.samples.get(comparison.pr)?.[key];
           const a = secondsOf(main), b = secondsOf(pr), change = a !== undefined && b !== undefined ? b - a : undefined;
           const percent = change !== undefined && a !== undefined && a > 0 ? 100 * change / a : undefined;
           return <tr key={key}><th scope="row">{seriesLabels[key]}</th><td>{statusTime(main)}</td><td>{statusTime(pr)}</td>
             <td>{change === undefined ? '—' : `${change > 0 ? '+' : ''}${change.toFixed(2)} s`}</td>
             <td>{percent === undefined ? a === 0 ? 'Zero reference' : '—' : `${percent > 0 ? '+' : ''}${percent.toFixed(1)}%`}</td>
-            <td>{displayMargin(a, b)}</td></tr>;
+            <td>{directionLabel(measuredDirection(a, b))}</td></tr>;
         })}</tbody>
       </table></div>
     </section> : <section className="trend-panel" aria-label="OpenIVM Batch 2 statistics">
@@ -157,7 +159,7 @@ export function QueryView({ project, model, ...scope }: TrendScope & { project: 
     </div>
     <section className="trend-panel"><header className="trend-head"><div><h2>{comparison ? 'Execution measurements' : 'Commit measurements'}</h2><p>{comparison ? 'PR first, then main' : 'Most recent commit first'}</p></div></header>
       <div className="trend-table-scroll" tabIndex={0} role="region" aria-label="Scrollable commit measurements"><table className="trend-table">
-        <thead><tr>{[comparison ? 'Execution' : 'Commit', seriesLabels.create, seriesLabels.incremental, comparison ? seriesLabels.batch3 : seriesLabels.spark, 'Batch 2 mode', 'Input rows', 'Input bytes'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{[comparison ? 'Execution' : 'Commit', seriesLabels.create, seriesLabels.incremental, ...comparison ? withBatch3 ? [seriesLabels.batch3] : [] : [seriesLabels.spark], 'Batch 2 mode', 'Input rows', 'Input bytes'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{[...commits].reverse().map(commit => {
           const point = query.samples.get(commit.id);
           const b2 = point?.incremental;
@@ -165,7 +167,7 @@ export function QueryView({ project, model, ...scope }: TrendScope & { project: 
           if (comparison) params.set('role', commit.id === comparison.main ? 'main' : 'pr');
           return <tr key={commit.id} className={commit.source === 'local' ? 'is-local' : undefined}>
             <th scope="row"><a href={href(commitPath(commit), params)}>{commitLabel(commit)}</a></th>
-            <td>{statusTime(point?.create)}</td><td>{statusTime(b2)}<ModelParity evidence={b2} /></td><td>{statusTime(point?.[comparison ? 'batch3' : 'spark'])}<ModelParity evidence={point?.[comparison ? 'batch3' : 'spark']} /></td><td>{actualMode(b2)}</td>
+            <td>{statusTime(point?.create)}</td><td>{statusTime(b2)}<ModelParity evidence={b2} /></td>{(!comparison || withBatch3) && <td>{statusTime(point?.[comparison ? 'batch3' : 'spark'])}<ModelParity evidence={point?.[comparison ? 'batch3' : 'spark']} /></td>}<td>{actualMode(b2)}</td>
             <td>{b2?.rows == null ? '—' : exact.format(b2.rows)}</td><td>{b2?.bytes == null ? '—' : exact.format(b2.bytes)}</td>
           </tr>;
         })}</tbody>

@@ -11,6 +11,7 @@ import './style.css';
 const icons = {
   logo: 'M12 2 22 7 12 12 2 7 12 2ZM2 12l10 5 10-5M2 17l10 5 10-5',
   Overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  Diff: 'M7 20V4m0 0L4 7m3-3 3 3M17 4v16m0 0-3-3m3 3 3-3',
   Engines: 'M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4',
   Commits: 'M2 12h6m8 0h6M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   Heuristics: 'M4 20v-6m5 6V7m6 13V4m5 16v-9',
@@ -160,7 +161,7 @@ export default function App({ customSource, chooseSource, onSourceKind }: {
   const observed = useMemo(() => batches.filter(row => succeeded(row) || row.status === 'failed'), [batches]);
   const engines = useMemo(() => [...new Set(observed.map(row => row.engine))], [observed]);
   const overviewHistory = page === 'Overview' ? batchHistory(inWindow, batches, matches, q.trim().toLowerCase()) : undefined;
-  const selectedBatch = [1, 2, 3].includes(Number(filters.get('batch'))) ? Number(filters.get('batch')) : 2;
+  const selectedBatch = overviewHistory?.charts.some(chart => chart.batch === Number(filters.get('batch'))) ? Number(filters.get('batch')) : 2;
   const scopedRuns = new Map(inWindow.map(run => [runIdentity(run), run]));
   const scopedBatches = observed.filter(row => scopedRuns.has(runIdentity(row)) && matches(row.engine, scopedRuns.get(runIdentity(row))));
   const count = overviewHistory?.domain.length ?? new Set(scopedBatches.map(runIdentity)).size;

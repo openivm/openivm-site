@@ -1,6 +1,7 @@
 import type { Row, Run } from './data.ts';
 import { runIdentity } from './data.ts';
 import { median } from './metrics.ts';
+import { batchRequest, requestedBatches } from './runtime-metadata.ts';
 
 export type MeasurementState = 'ok' | 'missing' | 'failed' | 'skipped' | 'not_run' | 'ambiguous' | 'unavailable';
 export interface Measurement {
@@ -24,6 +25,7 @@ export const sameWorkload = (a: Run, b: Run) => a.workload === b.workload && a.s
 export function timingIndex(rows: Row[], runs: Run[], kind: 'model' | 'batch') {
   const identities = new Map<string, Row[]>();
   const runsByIdentity = new Map<string, Run[]>();
+  const executed = new Map<string, Set<number>>();
   for (const run of runs) {
     const id = runIdentity(run);
     runsByIdentity.set(id, [...(runsByIdentity.get(id) ?? []), run]);
@@ -33,9 +35,25 @@ export function timingIndex(rows: Row[], runs: Run[], kind: 'model' | 'batch') {
       || (kind === 'model' && (typeof row.model_id !== 'string' || !row.model_id))) continue;
     const id = key(runIdentity(row), row.engine, row.batch, kind === 'model' ? String(row.model_id) : '');
     identities.set(id, [...(identities.get(id) ?? []), row]);
+    if (row.status !== 'skipped' && row.status !== 'not_run')
+      executed.set(runIdentity(row), (executed.get(runIdentity(row)) ?? new Set()).add(row.batch));
   }
-  return { identities, runsByIdentity, kind };
+  return { identities, runsByIdentity, executed, kind };
 }
+
+// Batches a run executed: any engine recorded the batch with a status other than skipped or not_run.
+export const runBatches = (index: TimingIndex, run: Run) => [...index.executed.get(runIdentity(run)) ?? []].sort((a, b) => a - b);
+// Batches a run is expected to have: its recorded request plus anything it measured.
+export const batchPlan = (run: Run, ...indices: TimingIndex[]) =>
+  [...new Set([...requestedBatches(run), ...indices.flatMap(index => runBatches(index, run))])].sort((a, b) => a - b);
+export const sharedBatches = (runs: readonly Run[], ...indices: TimingIndex[]) => runs.length
+  ? runs.map(run => batchPlan(run, ...indices)).reduce((shared, batches) => shared.filter(batch => batches.includes(batch)))
+  : [];
+// A batch is skipped by request only when a run recorded a valid request that excludes it.
+export const skippedByRequest = (run: Run, batch: number) => {
+  const request = batchRequest(run);
+  return request.recorded && !request.batches.includes(batch);
+};
 
 export function measurement(index: TimingIndex, run: Run, engine: string, batch: number, model = ''): Measurement {
   if (!engine) return { state: 'missing', note: 'No reference engine selected' };

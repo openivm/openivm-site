@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Batch, Run } from './data.ts';
-import { batchHistory, batchInsertPercent, batchScaleMax, findings, summarize } from './metrics.ts';
+import { batchHistory, batchInsertPercent, batchLabel, batchScaleMax, findings, summarize } from './metrics.ts';
 
 test('zoom scales to selected engines and resets to all engines', () => {
   const series = [
@@ -78,4 +78,41 @@ test('All views keep repeated executions of one SHA separate from legacy rows', 
   })));
   assert.deepEqual(batchHistory(runs, rows, () => true, '').charts[1].series[0].durations, [12, 22, 32]);
   assert.deepEqual(summarize(runs, rows)[0].points.map(point => point.value), [25, 45, 65]);
+});
+
+const twoBatches = JSON.stringify({ batches: [1, 2] });
+const history = (count: number, skips: (i: number) => boolean, batches: (i: number) => number[] = i => skips(i) ? [1, 2] : [1, 2, 3]) => {
+  const runs: Run[] = Array.from({ length: count }, (_, i) => ({
+    commit_sha: `${i}`, committed_at: i, subject: '', branch: 'main', workload: 'standard', ...(skips(i) ? { engine_config_json: twoBatches } : {}),
+  }));
+  const rows: Batch[] = runs.flatMap((run, i) => batches(i).map(batch => ({
+    commit_sha: run.commit_sha, committed_at: run.committed_at, engine: 'spark', batch, status: 'succeeded',
+    duration_s: batch === 1 ? 100 : 10 + i, peak_memory_mb: 50 * batch,
+  })));
+  return { runs, rows };
+};
+
+test('a history where no run plans Batch 3 reads as two batches with Batch 2 as the refresh', () => {
+  const { runs, rows } = history(4, () => true);
+  const { charts, refresh } = batchHistory(runs, rows, () => true, '');
+  assert.deepEqual([charts.map(chart => chart.batch), refresh, batchLabel(refresh)], [[1, 2], [2], 'Batch 2']);
+  assert.deepEqual(summarize(runs, rows)[0].points.map(point => point.value), [10, 11, 12, 13]);
+  assert.deepEqual(summarize(runs, rows, 'memory')[0].points.map(point => point.value), [100, 100, 100, 100]);
+});
+
+test('a run that skipped Batch 3 by request has no combined refresh and stays out of comparable baselines', () => {
+  const { runs, rows } = history(14, i => i >= 3 && i < 13);
+  const third = batchHistory(runs, rows, () => true, '').charts.find(chart => chart.batch === 3)!;
+  assert.deepEqual([third.skipped[3], third.series[0].durations[3], third.series[0].failures[3]], [true, undefined, undefined]);
+  const points = summarize(runs, rows)[0].points;
+  assert.deepEqual(points.map(point => [point.run.commit_sha, point.value]), [['0', 20], ['1', 22], ['2', 24], ['13', 46]]);
+  assert.equal(points.at(-1)!.expected, 22);
+  assert.deepEqual(summarize(runs, rows, 'memory')[0].points.map(point => point.run.commit_sha), ['0', '1', '2', '13']);
+});
+
+test('runs without a recorded request and no Batch 3 rows stay missing rather than skipped', () => {
+  const { runs, rows } = history(2, () => false, () => [1, 2]);
+  const { charts, refresh } = batchHistory(runs, rows, () => true, '');
+  assert.deepEqual([charts.map(chart => chart.batch), refresh, charts[2].skipped], [[1, 2, 3], [2, 3], [false, false]]);
+  assert.deepEqual(summarize(runs, rows)[0].points, []);
 });

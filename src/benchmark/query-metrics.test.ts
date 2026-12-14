@@ -5,7 +5,7 @@ import { difference, historical, measurement, pairModels, timingIndex } from './
 import { toSnapshot } from './openivm/data/api.ts';
 import { durationChange, modelCells } from './openivm/heatmap/metrics.ts';
 import { runIdentity } from './data.ts';
-import { displayMargin, engineTotal, pairedComparison } from './comparison.ts';
+import { directionLabel, engineTotal, measuredDirection, pairedComparison } from './comparison.ts';
 import { commitPath } from './openivm/app/routes.ts';
 import { recordedRuntime, validationText } from './runtime-metadata.ts';
 
@@ -62,11 +62,12 @@ test('legacy engine versions only fill an absent engine entry, never a paired-sh
 
 test('paired flat facts stay authoritative and cannot describe an unmeasured vanilla engine', () => {
   const paired = run('a', 1, { engine_versions_json: '{"spark":"4.1.0","java":"21"}',
-    engine_config_json: '{"dbt_threads":4}', validation_mode: 'digest', validation_status: 'not_run',
+    engine_config_json: '{"batches":[1,2],"dbt_threads":4}', validation_mode: 'digest', validation_status: 'not_run',
     engine_runtime_json: '{"spark-openivm":{"versions":{"spark":"wrong"},"validation":{"status":"passed"}}}' });
   const runtime = recordedRuntime(paired, 'spark-openivm', true);
   assert.equal(runtime.versions?.spark, '4.1.0');
   assert.equal(runtime.config?.dbt_threads, 4);
+  assert.deepEqual([runtime.config?.batches, runtime.errors], [[1, 2], []]);
   assert.equal(runtime.validation?.status, 'not_run');
   assert.equal(recordedRuntime(paired, 'spark', true).versions, undefined);
 });
@@ -278,23 +279,12 @@ test('execution joins never fall back to SHA for missing IDs, conflicting roles 
   assert.equal(engineTotal(timingIndex(batches, [r], 'batch'), r).state, 'missing');
 });
 
-test('single-pass display margins use both strict thresholds and retain zero-reference uncertainty', () => {
-  assert.equal(displayMargin(5, 6), 'Within display margin');
-  assert.equal(displayMargin(10, 11.5), 'Within display margin');
-  assert.equal(displayMargin(5, 6.01), 'Slower beyond display margin');
-  assert.equal(displayMargin(5, 3.99), 'Faster beyond display margin');
-  assert.equal(displayMargin(20, 25, 5), 'Within display margin');
-  assert.equal(displayMargin(20, 25.01, 5), 'Slower beyond display margin');
-  assert.equal(displayMargin(0, 5), 'No comparable percentage');
-  assert.equal(displayMargin(5, undefined), 'No comparable percentage');
-  for (const candidate of [12.65, 9.35]) {
-    const raw = difference({ state: 'ok', value: candidate, note: '' }, { state: 'ok', value: 11, note: '' });
-    assert.ok(Math.abs(raw.percent!) > 15, 'Exercise binary rounding beyond the exact decimal boundary');
-    assert.equal(displayMargin(11, candidate), 'Within display margin');
-  }
-  assert.equal(displayMargin(11, 12.650000000001), 'Slower beyond display margin');
-  assert.equal(displayMargin(11, 9.349999999999), 'Faster beyond display margin');
-  assert.equal(displayMargin([20, 20, 20], [23, 23, 23], 5), 'Within display margin');
-  assert.equal(displayMargin([20, 20, 20], [23, 23, 23.000000000000004], 5), 'Slower beyond display margin');
-  assert.equal(displayMargin([20, 20, 20], [17, 17, 16.999999999999996], 5), 'Faster beyond display margin');
+test('measured direction counts every nonzero recorded difference without a threshold', () => {
+  assert.equal(measuredDirection(5, 5.01), 'longer');
+  assert.equal(measuredDirection(5, 4.99), 'shorter');
+  assert.equal(measuredDirection(0, 5), 'longer');
+  assert.equal(measuredDirection(5, 5), 'equal');
+  assert.equal(measuredDirection(5, undefined), undefined);
+  assert.equal(measuredDirection([.1, .2], [.3]), 'equal', 'Decimal sums, not binary rounding');
+  assert.equal(directionLabel(undefined), 'Not comparable');
 });

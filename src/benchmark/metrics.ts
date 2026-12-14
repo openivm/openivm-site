@@ -1,5 +1,6 @@
 import type { Batch, Row, Run } from './data.ts';
 import { runIdentity } from './data.ts';
+import { batchPlan, runBatches, skippedByRequest, timingIndex } from './query-metrics.ts';
 
 export const succeeded = (row: Row | undefined) => row?.status === 'succeeded' || row?.status === 'success';
 export function batchDuration(row: Row | undefined) {
@@ -23,6 +24,20 @@ export function batchInsertPercent(run: Run, batch: number): number | undefined 
   }
 }
 
+// Batches the in-scope runs planned (recorded request plus anything measured); refresh is every batch after the initial load.
+export function batchScope(runs: readonly Run[], rows: Row[]) {
+  const index = timingIndex(rows, [...runs], 'batch');
+  const batches = [...new Set(runs.flatMap(run => batchPlan(run, index)))].sort((a, b) => a - b);
+  return {
+    batches,
+    refresh: batches.filter(batch => batch > 1),
+    plan: (run: Run) => batchPlan(run, index),
+    skipped: (run: Run, batch: number) => skippedByRequest(run, batch) && !runBatches(index, run).includes(batch),
+  };
+}
+export type BatchScope = ReturnType<typeof batchScope>;
+export const batchLabel = (batches: number[]) => `${batches.length === 1 ? 'Batch' : 'Batches'} ${batches.join(' + ')}`;
+
 export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: string, run: Run) => boolean, query: string) {
   const commits = new Map(runs.map(run => [runIdentity(run), run]));
   const matched = new Set<string>();
@@ -38,12 +53,15 @@ export function batchHistory(runs: Run[], rows: Batch[], matches: (engine: strin
   const domain = runs.filter(run => !query || matched.has(runIdentity(run))
     || `${run.commit_sha} ${run.subject} ${run.branch}`.toLowerCase().includes(query))
     .sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha));
+  const scope = batchScope(domain, rows);
   return {
     domain,
     engines: [...engines],
-    charts: [1, 2, 3].map(batch => ({
+    refresh: scope.refresh,
+    charts: scope.batches.map(batch => ({
       batch,
       insert: domain.map(run => batchInsertPercent(run, batch)),
+      skipped: domain.map(run => scope.skipped(run, batch)),
       series: [...engines].map(engine => {
         const rows = domain.map(run => results.get(`${runIdentity(run)}:${batch}:${engine}`));
         return { engine, durations: rows.map(batchDuration), failures: rows.map(failureMessage) };
@@ -84,26 +102,25 @@ export interface Trend { engine: string; points: Point[] }
 export interface Finding {
   engine: string; title: string; level: 'High' | 'Watch' | 'Gain'; point: Point; context: string; trace: Point[];
 }
-const duration = (field: string) => (rows: Batch[]) => {
-  const a = rows.find(row => row.batch === 2)?.[field];
-  const b = rows.find(row => row.batch === 3)?.[field];
-  return finite(a) && finite(b) ? a + b : undefined;
+const sum = (field: string, rows: Batch[], batches: number[]) => {
+  const values = batches.map(batch => rows.find(row => row.batch === batch)?.[field]);
+  return values.length && values.every(finite) ? values.reduce((a, b) => a + b) : undefined;
 };
-const single = (field: string, batch: number) => (rows: Batch[]) => {
-  const value = rows.find(row => row.batch === batch)?.[field];
-  return finite(value) ? value : undefined;
-};
+const initial = () => [1];
+const refresh = (scope: BatchScope) => scope.refresh;
+// Batch-end metrics read the last refresh batch in scope: Batch 3, or Batch 2 when no in-scope run plans Batch 3.
+const last = (scope: BatchScope) => scope.refresh.slice(-1);
 const measures = {
-  refresh: { title: 'Incremental refresh', extract: duration('duration_s'), unit: 's', threshold: .12 },
-  initial: { title: 'Initial load', extract: single('duration_s', 1), unit: 's', threshold: .20 },
-  cpu: { title: 'Refresh CPU time', extract: duration('compute_cpu_time_s'), unit: 'CPU s', threshold: .20 },
-  memory: { title: 'Peak memory', extract: single('peak_memory_mb', 3), unit: 'MB', threshold: .16 },
-  storage: { title: 'Helper state amplification', extract: single('helper_over_visible', 3), unit: '×', threshold: .22 },
-  coverage: { title: 'Incremental coverage', extract: single('models_incremental', 3), unit: 'models', threshold: .06 },
+  refresh: { title: 'Incremental refresh', field: 'duration_s', batches: refresh, unit: 's', threshold: .12 },
+  initial: { title: 'Initial load', field: 'duration_s', batches: initial, unit: 's', threshold: .20 },
+  cpu: { title: 'Refresh CPU time', field: 'compute_cpu_time_s', batches: refresh, unit: 'CPU s', threshold: .20 },
+  memory: { title: 'Peak memory', field: 'peak_memory_mb', batches: last, unit: 'MB', threshold: .16 },
+  storage: { title: 'Helper state amplification', field: 'helper_over_visible', batches: last, unit: '×', threshold: .22 },
+  coverage: { title: 'Incremental coverage', field: 'models_incremental', batches: last, unit: 'models', threshold: .06 },
 } as const;
 export type Measure = keyof typeof measures;
 
-export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'refresh'): Trend[] {
+export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'refresh', scope = batchScope(runs, batches)): Trend[] {
   const byCommit = new Map<string, Map<string, Batch[]>>();
   const ids = new Set<string>();
   for (const row of batches) {
@@ -115,13 +132,17 @@ export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'ref
   }
   const ordered = [...Object.keys(palette).filter(id => ids.has(id)), ...[...ids].filter(id => !Object.hasOwn(palette, id)).sort()];
   const sorted = [...runs].sort((a, b) => a.committed_at - b.committed_at || a.commit_sha.localeCompare(b.commit_sha));
+  const { field } = measures[measure];
+  const wanted = measures[measure].batches(scope);
   return ordered.map(engine => {
     const histories = new Map<string, (number | undefined)[]>();
     const points = sorted.flatMap(run => {
+      // Runs that skipped a needed batch by request have no comparable value and stay out of other runs' baselines.
+      if (wanted.some(batch => scope.skipped(run, batch))) return [];
       const history = histories.get(run.workload) ?? [];
       const values = history.filter(finite);
       const expected = values.length >= 3 ? median(values) : undefined;
-      const value = measures[measure].extract(byCommit.get(runIdentity(run))?.get(engine) ?? []);
+      const value = sum(field, byCommit.get(runIdentity(run))?.get(engine) ?? [], wanted);
       histories.set(run.workload, [...history.slice(-9), value]);
       return value === undefined ? [] : [{ run, value, expected, delta: expected ? 100 * (value / expected - 1) : undefined }];
     });
@@ -129,14 +150,14 @@ export function summarize(runs: Run[], batches: Batch[], measure: Measure = 'ref
   });
 }
 
-export function findings(runs: Run[], batches: Batch[], latest: string): Finding[] {
-  return findingsTimeline(runs,batches,new Set([latest])).get(latest) ?? [];
+export function findings(runs: Run[], batches: Batch[], latest: string, scope = batchScope(runs, batches)): Finding[] {
+  return findingsTimeline(runs,batches,new Set([latest]),scope).get(latest) ?? [];
 }
 
-export function findingsTimeline(runs: Run[], batches: Batch[], selected: Set<string>) {
+export function findingsTimeline(runs: Run[], batches: Batch[], selected: Set<string>, scope = batchScope(runs, batches)) {
   const weight = { High: 3, Watch: 2, Gain: 1 };
   const found = new Map<string, Finding[]>();
-  for (const key of Object.keys(measures) as Measure[]) for (const {engine,points} of summarize(runs,batches,key)) points.forEach((point,i) => {
+  for (const key of Object.keys(measures) as Measure[]) for (const {engine,points} of summarize(runs,batches,key,scope)) points.forEach((point,i) => {
     const { threshold, title, unit } = measures[key];
     if (!selected.has(runIdentity(point.run)) || point.delta === undefined || Math.abs(point.delta) < threshold * 100 || point.expected === undefined) return;
     const worsening = key === 'coverage' ? point.delta < 0 : point.delta > 0;

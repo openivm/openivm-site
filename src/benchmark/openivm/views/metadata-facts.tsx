@@ -2,10 +2,10 @@ import type { ComponentChildren } from 'preact';
 import { epoch } from '../../data';
 import type { RunRow } from '../data/api';
 import { engineInfo } from '../../metrics';
-import { isObject, recordedJson as json, recordedObject as object, recordedRuntime, validationText } from '../../runtime-metadata';
+import { batchRequest, isObject, recordedJson as json, recordedObject as object, recordedRuntime, validationText } from '../../runtime-metadata';
 
 const unavailable = 'Data not available yet';
-const value = (v: unknown) => v === null || v === undefined || v === '' ? unavailable : String(v);
+const value = (v: unknown) => v === null || v === undefined || v === '' ? unavailable : Array.isArray(v) ? v.join(', ') : String(v);
 const stamp = (v: unknown) => Number.isFinite(epoch(v)) ? new Date(epoch(v)).toISOString().replace('T', ' ').replace('Z', ' UTC') : unavailable;
 const repository = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,100}$/.test(v) ? v : undefined;
 function revision(sha: unknown, repo: unknown) {
@@ -73,7 +73,9 @@ export function MetadataGroups({ run }: { run: RunRow }) {
     ]} />
     <Group title="Benchmark config" facts={[
       ['Workload', value(raw.workload)], ['Scale factor', value(raw.scale_factor)], ['Mode', value(raw.mode)],
-      ['Experiments file', value(raw.experiments_file)], ['Batch insert %', value(raw.batch_insert_pct_json)],
+      ['Experiments file', value(raw.experiments_file)],
+      ['Batches', (request => request.recorded ? `${request.batches.join(' + ')} (requested)` : 'Not recorded (read as 1 + 2 + 3)')(batchRequest(raw))],
+      ['Batch insert %', value(raw.batch_insert_pct_json)],
       ...facts(config, { dbt_threads: 'dbt threads', schedule: 'Schedule', spark_driver_memory: 'Driver memory', spark_driver_cores: 'Driver cores',
         openivm_validate: 'OpenIVM validation flag', openivm_profile_refresh: 'Profile refresh', openivm_query_log: 'Query logging',
         storage_metrics: 'Storage metrics', spark_metrics_capture: 'Spark metrics capture' }),

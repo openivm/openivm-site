@@ -11,7 +11,7 @@ export const signed = (value: number | undefined, unit: string) => value === und
   `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)}${unit}`;
 export const tone = (value: number | undefined) => value === undefined ? '' : value < 0 ? ' faster' : value > 0 ? ' slower' : '';
 
-export function CommitHeader({ commit, selected, onClick }: { commit: TrendCommit; selected: boolean; onClick: () => void }) {
+export function CommitHeader({ commit, selected, onClick }: { commit: TrendCommit; selected: boolean; onClick: (event: MouseEvent) => void }) {
   const local = commit.source === 'local';
   return <button type="button" className={`timing-commit${local ? ' timing-local' : ''}`} aria-pressed={selected}
     title={`${commit.label ? `${commit.label} · ` : ''}${commit.sha} · ${commitStamp(commit)}${local ? ' · Local snapshot' : ''}`} onClick={onClick}>

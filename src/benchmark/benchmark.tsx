@@ -37,10 +37,13 @@ function ExportPngButton({ route, identity }: { route: ReturnType<typeof benchma
   </>;
 }
 
+const dataSources = () => new URLSearchParams(location.search).getAll('data').filter(Boolean);
+
 export default function Benchmark() {
   const read = () => benchmarkRoute(location.pathname, location.hash);
   const [route, setRoute] = useState(read);
-  const [source, setSource] = useState<string | File | undefined>(() => new URLSearchParams(location.search).get('data') ?? undefined);
+  const [source, setSource] = useState<string | File | undefined>(() => dataSources()[0]);
+  const [extraSources, setExtraSources] = useState<string[]>(() => dataSources().slice(1));
   const [sourceKind, setSourceKind] = useState<{ source?: string | File; kind?: string }>();
   const [openRender, setOpenRender] = useState<BenchmarkRenderState>();
   const rememberKind = useCallback((source: string | File | undefined, kind?: string) =>
@@ -50,11 +53,12 @@ export default function Benchmark() {
     if (state.status === 'ready') rememberKind(state.source, state.kind);
   }, [rememberKind]);
   const paired = sourceKind?.source === source && sourceKind?.kind === 'paired-comparison';
+  const diffFirst = paired || extraSources.length > 0;
   const render = route.area === 'openivm' && openRender?.source === source && openRender?.hash === route.hash ? openRender : undefined;
   const search = useRef(location.search);
   const explainTrigger = useRef<HTMLButtonElement>(null);
   const [visited, setVisited] = useState({ all: route.area !== 'openivm', openivm: route.area === 'openivm' });
-  const selected = paired ? 'openivm' : route.area === 'data' ? route.params.get('view') === 'openivm' ? 'openivm' : 'all' : route.area;
+  const selected = diffFirst ? 'openivm' : route.area === 'data' ? route.params.get('view') === 'openivm' ? 'openivm' : 'all' : route.area;
   const remembered = useRef({ all: '#all/overview', openivm: '#openivm/overview' });
   if (route.area !== 'data') remembered.current[route.area] = route.hash;
   useEffect(() => {
@@ -64,7 +68,9 @@ export default function Benchmark() {
         history.replaceState(history.state, '', `/benchmark/${location.search}${next.hash}`);
       if (search.current !== location.search) {
         search.current = location.search;
-        setSource(new URLSearchParams(location.search).get('data') ?? undefined);
+        const all = dataSources();
+        setSource(all[0]);
+        setExtraSources(previous => previous.join('\n') === all.slice(1).join('\n') ? previous : all.slice(1));
       }
       setRoute(next);
       setVisited(value => ({ ...value, [next.area === 'data' ? 'all' : next.area]: true }));
@@ -74,25 +80,26 @@ export default function Benchmark() {
     return () => { window.removeEventListener('hashchange', sync); window.removeEventListener('popstate', sync); };
   }, []);
   useEffect(() => {
-    if (!paired || route.area !== 'all') return;
+    if (!diffFirst || route.area !== 'all') return;
     const params = new URLSearchParams(route.params);
-    params.delete('commit'); params.delete('family'); params.delete('runner');
-    if (!['main', 'pr'].includes(params.get('role') ?? '')) params.set('role', 'pr');
-    location.hash = benchmarkHref('openivm', 'overview', params, 100);
-  }, [paired, route]);
+    params.delete('commit'); params.delete('family'); params.delete('runner'); params.delete('role');
+    location.hash = benchmarkHref('openivm', 'diff', params, paired ? 100 : route.scale);
+  }, [diffFirst, paired, route]);
   function chooseSource(next?: string | File) {
     const url = new URL(location.href);
-    if (typeof next === 'string') url.searchParams.set('data', next); else url.searchParams.delete('data');
+    url.searchParams.delete('data');
+    if (typeof next === 'string') url.searchParams.set('data', next);
     search.current = url.search;
     if (url.href !== location.href) history.pushState(null, '', url);
     setSource(next);
+    setExtraSources([]);
     window.dispatchEvent(new Event('hashchange'));
   }
   const switchTo = (area: 'all' | 'openivm') => {
     const saved = benchmarkRoute('/benchmark/', remembered.current[area]);
     return benchmarkHref(area, saved.page, saved.params, route.scale);
   };
-  const tabs = selected === 'all' ? ['Overview', 'Engines', 'Commits'] : ['Overview', 'Query heatmap'];
+  const tabs = selected === 'all' ? ['Overview', 'Engines', 'Commits'] : ['Diff', 'Overview', 'Query heatmap'];
   const explain = (open: boolean) => {
     const params = new URLSearchParams(route.params);
     if (open) params.set('explain', '1'); else params.delete('explain');
@@ -108,7 +115,7 @@ export default function Benchmark() {
     data-benchmark-renderer-sha={import.meta.env.PUBLIC_SITE_COMMIT}>
     <aside class="rail engine-switch" aria-label="Engine views">
       <nav aria-label="Engine view"><span class="engine-switch-label">Engines:</span>
-        {!paired && <a href={switchTo('all')} class={selected === 'all' ? 'active' : ''} aria-current={selected === 'all' ? 'true' : undefined}>All</a>}
+        {!diffFirst && <a href={switchTo('all')} class={selected === 'all' ? 'active' : ''} aria-current={selected === 'all' ? 'true' : undefined}>All</a>}
         <a href={switchTo('openivm')} class={selected === 'openivm' ? 'active' : ''} aria-current={selected === 'openivm' ? 'true' : undefined}>OpenIVM</a>
       </nav>
       <div class="benchmark-actions">
@@ -125,11 +132,11 @@ export default function Benchmark() {
       {tabs.map(name => {
         const page = name === 'Query heatmap' ? 'heatmap' : name.toLowerCase();
         const active = route.area !== 'data' && (route.page === page || selected === 'openivm' && page === 'heatmap' && /^(query|project)\//.test(route.page));
-        return <a key={name} href={benchmarkHref(selected, page, tabParams, route.scale)} class={active ? 'active' : ''} aria-current={active ? 'page' : undefined}><Icon name={name === 'Query heatmap' ? 'Overview' : name as 'Overview' | 'Engines' | 'Commits'} size={19} />{name}</a>;
+        return <a key={name} href={benchmarkHref(selected, page, tabParams, route.scale)} class={active ? 'active' : ''} aria-current={active ? 'page' : undefined}><Icon name={name === 'Query heatmap' ? 'Overview' : name as 'Diff' | 'Overview' | 'Engines' | 'Commits'} size={19} />{name}</a>;
       })}
     </nav></aside>
     {(visited.all || route.area !== 'openivm') && <div hidden={route.area === 'openivm'}><AllEngines customSource={source} chooseSource={chooseSource} onSourceKind={rememberKind} /></div>}
-    {(visited.openivm || route.area === 'openivm') && <OpenIVM active={route.area === 'openivm'} customSource={source} onRenderState={onRenderState} />}
+    {(visited.openivm || route.area === 'openivm') && <OpenIVM active={route.area === 'openivm'} customSource={source} extraSources={extraSources} onRenderState={onRenderState} />}
     <BenchmarkExplainer open={route.params.get('explain') === '1'} onDismiss={() => explain(false)} trigger={explainTrigger} />
   </div>;
 }

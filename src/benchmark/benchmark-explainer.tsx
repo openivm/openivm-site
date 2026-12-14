@@ -36,7 +36,7 @@ export function BenchmarkExplainer({ open, onDismiss, trigger }: {
       <div class="explainer-diagram-scroll" tabIndex={0} aria-label="TPC-DI architecture diagram; scroll horizontally on smaller screens">
         <svg class="benchmark-diagram" viewBox="0 0 1280 430" role="img" aria-labelledby="benchmark-flow-title benchmark-flow-desc">
           <title id="benchmark-flow-title">TPC-DI batches, engine refreshes and published timings</title>
-          <desc id="benchmark-flow-desc">TPC-DI generates data at SF10 or SF100; published engine coverage varies by scale. Batch 1 loads history; Batches 2 and 3 add insert-only rows. The standard configuration limits each generated batch to 100%, 1% and 2% respectively, not a percentage of the historical database. Spark and DuckDB run the same logical views separately: baseline full refresh versus OpenIVM initial build and delta maintenance, with possible full-refresh fallback. Those batch timers use elapsed wall clock. Feldera measures resume to drain, excluding compilation; DBSP.NET excludes deployment. RisingWave builds native materialized views once, then appends rows and waits for FLUSH. Materialize Emulator, not production Materialize, maintains native views and times source COPY through a consistent read of the outputs. Timer boundaries differ by engine. Recorded durations feed the Batch charts; lower is better. Parquet also carries GitHub runner metadata. The All heatmap compares Batches 2 and 3 combined against the previous ten comparable commits.</desc>
+          <desc id="benchmark-flow-desc">TPC-DI generates data at SF10 or SF100; published engine coverage varies by scale. Batch 1 loads history; Batches 2 and 3 add insert-only rows. A run can request that Batch 3 be skipped; its engine config records the request, and views then show Batch 1 and Batch 2 only. The standard configuration limits each generated batch to 100%, 1% and 2% respectively, not a percentage of the historical database. Spark and DuckDB run the same logical views separately: baseline full refresh versus OpenIVM initial build and delta maintenance, with possible full-refresh fallback. Those batch timers use elapsed wall clock. Feldera measures resume to drain, excluding compilation; DBSP.NET excludes deployment. RisingWave builds native materialized views once, then appends rows and waits for FLUSH. Materialize Emulator, not production Materialize, maintains native views and times source COPY through a consistent read of the outputs. Timer boundaries differ by engine. Recorded durations feed the Batch charts; lower is better. Parquet also carries GitHub runner metadata. The All heatmap compares the refresh batches in scope (Batches 2 and 3 combined, or Batch 2 alone when no run planned Batch 3) against the previous ten comparable commits.</desc>
           <defs><marker id="benchmark-flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="head" /></marker></defs>
           <rect class="box input" x="10" y="185" width="142" height="66" rx="10" />
           <text class="t" x="81" y="211">TPC-DI</text><text class="s" x="81" y="233">generator</text>
@@ -46,6 +46,7 @@ export function BenchmarkExplainer({ open, onDismiss, trigger }: {
           <rect class="box delta" x="212" y="238" width="176" height="62" rx="10" />
           <text class="t" x="300" y="263">Batches 2 and 3</text><text class="s" x="300" y="284">1% / 2% · insert-only</text>
           <text class="role" x="300" y="326">% of each generated batch</text>
+          <text class="role" x="300" y="344">Batch 3 can be skipped by request</text>
           <rect class="engine" x="464" y="18" width="434" height="390" rx="16" />
           <g aria-label="OpenIVM-enabled engine comparisons">
           <title>OpenIVM-enabled engines: baseline and OpenIVM runs</title>
@@ -101,7 +102,7 @@ export function BenchmarkExplainer({ open, onDismiss, trigger }: {
           <text class="lbl" x="964" y="266" text-anchor="middle">= this time</text>
           <text class="lbl pink" x="964" y="292" text-anchor="middle">lower is better</text>
           <text class="role" x="1226" y="284">All heatmap:</text>
-          <text class="lbl pink" x="1226" y="303" text-anchor="middle">B2+B3</text>
+          <text class="lbl pink" x="1226" y="303" text-anchor="middle">B2 (+B3)</text>
           <text class="role" x="1226" y="321">vs prior 10</text>
         </svg>
       </div>
