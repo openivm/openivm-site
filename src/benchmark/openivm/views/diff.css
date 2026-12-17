@@ -97,8 +97,8 @@
 .diff-batch-notes strong { color: var(--ink); }
 
 .diff-history { padding: 14px 16px; }
-.history-key, .history-key span { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.history-key { gap: 8px 20px; color: var(--muted); font-size: .82rem; }
+.history-key, .history-key span { display: flex; align-items: center; gap: 6px; }
+.history-key { gap: 8px 20px; flex-wrap: wrap; color: var(--muted); font-size: .82rem; }
 .history-diamond { width: 9px; height: 9px; transform: rotate(45deg); background: var(--blue); }
 .history-dots { width: 26px; border-top: 2px dotted var(--blue); }
 .history-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
@@ -106,6 +106,7 @@
 .history-chart figcaption { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; font-size: .95rem; }
 .history-chart figcaption strong + strong { font-size: .85rem; }
 .history-chart svg { display: block; width: 100%; font-size: 11.5px; fill: var(--muted); }
+.history-chart svg text[font-weight] { paint-order: stroke; stroke: var(--field); stroke-width: 4px; stroke-linejoin: round; }
 .history-chart p { font-size: .8rem; margin-top: 4px; }
 .history-details { margin-top: 10px; font-size: .8rem; }
 .history-details summary { color: var(--blue); }
