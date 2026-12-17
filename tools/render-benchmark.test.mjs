@@ -31,6 +31,23 @@ test('diff attests both selected executions, including distinct runs of the same
   }
 });
 
+test('history requires matching CLI, document query and verified shell identity throughout export', () => {
+  const hash = 'e'.repeat(64);
+  const url = flags.url.replace('#openivm', `&history=${hash}#openivm`);
+  const values = { ...flags, url, 'expected-history-sha256': hash };
+  const request = exportRequest(values);
+  const verified = { ...state, 'history-sha256': hash };
+  verifyIdentity(request, verified, url, etag, renderer);
+  assert.throws(() => exportRequest({ ...flags, url }), /history/);
+  assert.throws(() => exportRequest({ ...values, url: flags.url }), /history/);
+  assert.throws(() => exportRequest({ ...values, url: url.replace('#openivm', `&history=${hash}#openivm`) }), /history/);
+  assert.throws(() => exportRequest({ ...values, 'expected-history-sha256': hash.toUpperCase() }), /history/);
+  assert.throws(() => verifyIdentity(request, state, url, etag, renderer), /history/);
+  assert.throws(() => verifyIdentity(request, { ...verified, 'comparison-id': '42.2' }, url, etag, renderer), /history/);
+  assert.throws(() => verifyIdentity(request, verified, url.replace(hash, 'f'.repeat(64)), etag, renderer), /history/);
+  assert.throws(() => verifyIdentity(exportRequest(flags), verified, flags.url, etag, renderer), /history/);
+});
+
 test('compact diff scope must agree in CLI, route and native selection', () => {
   const url = flags.url + '&layout=compact';
   const compact = exportRequest({ ...flags, layout: 'compact', url });

@@ -18,7 +18,9 @@ npm run preview   # serve dist/ locally
 The benchmark at `/benchmark/` reads the public Parquet snapshot directly in the browser. The storage account
 must allow the site's origin and expose its range response headers through CORS. For local live data, use
 `npm run dev -- --host 127.0.0.1 --port 4175 --strictPort`, an allowed origin. The dashboard defaults to SF10;
-`/benchmark/#overview?scale=100` links directly to SF100. `VITE_PARQUET_URL` changes the SF10 source;
+`/benchmark/#overview?scale=100` links directly to SF100. The public sources are
+`https://ivmbench.blob.core.windows.net/parquet-ivm-bench/_server.parquet` and `sf100/_server.parquet`
+in the same container. `VITE_PARQUET_URL` changes the SF10 source;
 the `?data=` query parameter overrides the selected scale for an individual view. SF100 covers Spark and
 DuckDB with and without OpenIVM, plus Feldera. The SF100 banner explains that expanding coverage
 requires further work. Missing results are not failures, and failed and unrun batches do not affect timings.
@@ -164,6 +166,23 @@ native source pins, input/config hashes, artifacts and execution protocol. Nativ
 **parity validation not run**. Optional missing metadata stays unavailable. The recorded renderer pin
 is informational: an older file remains valid on a newer website.
 
+#### Main history on paired Spark diffs
+
+To include retained main executions, add `&history=<64 lowercase hex SHA-256 of the exact history bytes>`
+**before** `#openivm/diff` in the single-source link below. With main as A and PR as B, the site reads
+`https://ivmbench.blob.core.windows.net/parquet-openivm-spark/<pr_sha>.<run>.<attempt>.history.json`
+next to `<pr_sha>.parquet`. There is no configurable history URL, listing or authentication. The site checks
+the digest, `openivm.spark-main-history/1` schema, comparison ID, tested SHAs and SHA-256 of the ETag-pinned
+Parquet. Missing or mismatched history shows an error, not a verdict. Choosing another source clears the
+opt-in. Without it, no history is fetched. The paired file still has exactly two executions.
+
+Both layouts chart successful Spark OpenIVM Batch 1 and Batch 2 seconds separately, by UTC measurement
+start, between totals and query movements. Expand **Measurement times, commits and durations** for every
+sample. At five or more comparable prior main executions, dotted lines show Spark's per-batch mean ± two
+sample standard deviations (lower bound floored at zero). The current main and PR are separate markers,
+not part of the baseline. Times strictly above the upper bound are flagged, times strictly below the lower
+bound are marked fast, and equality is within bounds. These are observations, not evidence of cause or a CI gate.
+
 #### Pinned CI rendering
 
 The site owns the reusable renderer; callers must pin a clean site checkout, install Node 22+ dependencies
@@ -220,7 +239,11 @@ that page, not a downstream crop. Omit the layout flag and URL parameter for the
 It never substitutes role images or custom artwork. The shell exposes `data-benchmark-view`, `data-benchmark-layout` and
 `data-benchmark-a-role`, `-a-execution-id`, `-a-sha` (likewise `b`) from the selected rows.
 
-The diff receipt has exactly `view: "diff"`, `layout: "compact" | "full"`, `main_execution_id`, `main_sha`, `pr_execution_id`, `pr_sha`,
+For a history link also pass `--expected-history-sha256 <same-lowercase-digest>`. The flag and document
+query must appear together. The renderer checks `data-benchmark-history-sha256` on the ready shell before
+and after native export. Only these requests add `history_sha256` to the diff receipt.
+
+The base diff receipt has `view: "diff"`, `layout: "compact" | "full"`, `main_execution_id`, `main_sha`, `pr_execution_id`, `pr_sha`,
 `comparison_id`, `parquet_etag`, `parquet_sha256`, `png_sha256`, `width`, `height`, `renderer_commit_sha`.
 `comparison_id` is the run rows' shared recorded `comparison_id`, also required to match the Parquet
 `ivmbench.comparison_id` metadata when present. It is not derived from SHAs or invented by the renderer.

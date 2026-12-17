@@ -6,7 +6,7 @@ import { BenchmarkExplainer } from './benchmark-explainer';
 import type { BenchmarkRenderState } from './render-state';
 import './benchmark.css';
 
-function ExportPngButton({ route, identity }: { route: ReturnType<typeof benchmarkRoute>; identity?: BenchmarkRenderState }) {
+function ExportPngButton({ route, identity, disabled }: { route: ReturnType<typeof benchmarkRoute>; identity?: BenchmarkRenderState; disabled: boolean }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
@@ -31,7 +31,7 @@ function ExportPngButton({ route, identity }: { route: ReturnType<typeof benchma
     }
   }
   return <>
-    <button class="export-png" type="button" disabled={exporting} aria-busy={exporting} onClick={download} data-export-ignore>
+    <button class="export-png" type="button" disabled={exporting || disabled} aria-busy={exporting} onClick={download} data-export-ignore>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></svg>
       <span>{exporting ? 'Exporting...' : 'Export to PNG'}</span>
     </button>
@@ -56,7 +56,8 @@ export default function Benchmark() {
   }, [rememberKind]);
   const paired = sourceKind?.source === source && sourceKind?.kind === 'paired-comparison';
   const diffFirst = paired || extraSources.length > 0;
-  const render = route.area === 'openivm' && openRender?.source === source && openRender?.hash === route.hash ? openRender : undefined;
+  const render = route.area === 'openivm' && openRender?.source === source && openRender?.hash === route.hash
+    && openRender.search === location.search ? openRender : undefined;
   const search = useRef(location.search);
   const explainTrigger = useRef<HTMLButtonElement>(null);
   const [visited, setVisited] = useState({ all: route.area !== 'openivm', openivm: route.area === 'openivm' });
@@ -90,6 +91,7 @@ export default function Benchmark() {
   function chooseSource(next?: string | File) {
     const url = new URL(location.href);
     url.searchParams.delete('data');
+    url.searchParams.delete('history');
     if (typeof next === 'string') url.searchParams.set('data', next);
     search.current = url.search;
     if (url.href !== location.href) history.pushState(null, '', url);
@@ -113,6 +115,7 @@ export default function Benchmark() {
   dataParams.set('view', selected);
   const diffPage = route.area === 'openivm' && route.page === 'diff';
   const compact = diffPage && route.params.get('layout') === 'compact';
+  const historyPending = diffPage && new URLSearchParams(location.search).has('history') && render?.status !== 'ready';
   const layoutParams = new URLSearchParams(route.params);
   if (compact) layoutParams.delete('layout'); else layoutParams.set('layout', 'compact');
   return <div class="benchmark-shell" data-benchmark-status={render?.status ?? (route.area === 'openivm' ? 'loading' : undefined)}
@@ -122,6 +125,7 @@ export default function Benchmark() {
     data-benchmark-b-role={render?.b?.role} data-benchmark-b-execution-id={render?.b?.executionId} data-benchmark-b-sha={render?.b?.sha}
     data-benchmark-role={render?.role} data-benchmark-execution-id={render?.executionId} data-benchmark-sha={render?.sha}
     data-benchmark-comparison-id={render?.comparisonId} data-benchmark-etag={render?.etag ?? undefined}
+    data-benchmark-history-sha256={render?.historySha256}
     data-benchmark-renderer-sha={import.meta.env.PUBLIC_SITE_COMMIT}>
     <aside class="rail engine-switch" aria-label="Engine views">
       <nav aria-label="Engine view"><span class="engine-switch-label">Engines:</span>
@@ -135,7 +139,7 @@ export default function Benchmark() {
           <a class={`data-link${route.area === 'data' ? ' active' : ''}`} href={benchmarkHref('data', '', dataParams, route.scale)} aria-current={route.area === 'data' ? 'page' : undefined}>
             <span class="parquet-icon" aria-hidden="true" />Data
           </a>
-          <ExportPngButton route={route} identity={render?.kind === 'paired-comparison' ? render : undefined} />
+          <ExportPngButton route={route} disabled={historyPending} identity={render?.kind === 'paired-comparison' ? render : undefined} />
         </div>
       </div>
     </aside>

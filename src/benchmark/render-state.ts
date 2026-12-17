@@ -1,6 +1,8 @@
 export interface BenchmarkRenderState {
   source?: string | File;
+  search: string;
   hash: string;
+  historySha256?: string;
   status: 'loading' | 'ready' | 'error';
   view?: string;
   layout?: 'full' | 'compact';

@@ -20,6 +20,7 @@ Native paired diff:
   --view diff [--layout compact] --url <benchmark URL with ?data=... and #openivm/diff?a=execution:<main ID>&b=execution:<PR ID>&sf=100[&layout=compact]>
   --expected-main-execution-id <main ID> --expected-main-sha <full main SHA>
   --expected-pr-execution-id <PR ID> --expected-pr-sha <full PR SHA>
+  [--expected-history-sha256 <lowercase SHA256 matching the document's &history= digest>]
   --expected-parquet-sha256 <artifact SHA256> --output <PNG path> --receipt <JSON path>
 
 Uses the site's real Export to PNG button. Requires Playwright Chromium:
@@ -38,6 +39,13 @@ function httpUrl(value, base) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Use an HTTP(S) URL without embedded credentials.');
   return url;
+}
+
+function verifyHistoryQuery(url, view, expected) {
+  const hashes = url.searchParams.getAll('history');
+  if (expected === undefined && !hashes.length) return;
+  if (view !== 'diff' || !expected || !/^[a-f0-9]{64}$/.test(expected) || hashes.length !== 1 || hashes[0] !== expected)
+    throw new Error('A history diff requires one &history= digest matching --expected-history-sha256.');
 }
 
 export function exportRequest(values) {
@@ -62,6 +70,7 @@ export function exportRequest(values) {
   const parquetSha = values['expected-parquet-sha256'].toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(parquetSha)) throw new Error('--expected-parquet-sha256 must be a SHA256 digest.');
   const url = httpUrl(values.url);
+  verifyHistoryQuery(url, view, values['expected-history-sha256']);
   const route = new URLSearchParams(url.hash.split('?')[1] ?? '');
   const matches = (key, value) => route.getAll(key).length === 1 && route.get(key) === value;
   if (view === 'diff' && !(layout === 'full' && !route.has('layout')) && !matches('layout', layout))
@@ -91,9 +100,14 @@ export function verifyIdentity(request, state, activeHref, etag, rendererSha) {
     || state.sha?.toLowerCase() !== values['expected-sha'])
     throw new Error(`Selected run does not match the requested ${values['expected-role']} execution and tested SHA.`);
   if (!state['comparison-id']) throw new Error('Selected run has no explicit comparison identity.');
+  const historySha = values['expected-history-sha256'];
+  if ((state['history-sha256'] ?? undefined) !== historySha || (historySha && (
+    state['a-execution-id'] !== `${state['comparison-id']}.main` || state['b-execution-id'] !== `${state['comparison-id']}.pr`)))
+    throw new Error('The rendered history does not match the requested digest and comparison.');
   if (state.etag !== etag) throw new Error('Browser ranges are not pinned to the verified Parquet ETag.');
   if (state['renderer-sha'] !== rendererSha) throw new Error('The served site build does not match the pinned renderer checkout.');
   const activeUrl = httpUrl(activeHref);
+  verifyHistoryQuery(activeUrl, view, historySha);
   if (activeUrl.hash !== url.hash) throw new Error('The browser changed the selected benchmark route.');
   const sources = activeUrl.searchParams.getAll('data');
   if (sources.length !== 1 || !sources[0] || httpUrl(sources[0], activeUrl).href !== source.href)
@@ -102,7 +116,7 @@ export function verifyIdentity(request, state, activeHref, etag, rendererSha) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { ...Object.fromEntries([...required, ...overviewFlags, ...diffFlags, 'view', 'layout'].map(key => [key, { type: 'string' }])), help: { type: 'boolean' } },
+    options: { ...Object.fromEntries([...required, ...overviewFlags, ...diffFlags, 'expected-history-sha256', 'view', 'layout'].map(key => [key, { type: 'string' }])), help: { type: 'boolean' } },
     strict: true, allowPositionals: false,
   });
   if (values.help) { console.log(usage); return; }
@@ -148,7 +162,7 @@ async function main() {
     async function identity() {
       const state = await shell.evaluate(node => Object.fromEntries(
         ['status', 'view', 'layout', 'role', 'execution-id', 'sha', 'a-role', 'a-execution-id', 'a-sha', 'b-role', 'b-execution-id', 'b-sha',
-          'comparison-id', 'etag', 'renderer-sha'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
+          'comparison-id', 'etag', 'renderer-sha', 'history-sha256'].map(key => [key, node.getAttribute(`data-benchmark-${key}`)]),
       ));
       if (state.status !== 'ready') {
         const message = await page.locator('.openivm-benchmark[data-active="true"] [role="alert"]').allTextContents();
@@ -199,6 +213,7 @@ async function main() {
       ...(view === 'diff' ? {
         view: 'diff', layout, main_execution_id: after['a-execution-id'], main_sha: request.values['expected-main-sha'],
         pr_execution_id: after['b-execution-id'], pr_sha: request.values['expected-pr-sha'],
+        ...(after['history-sha256'] && { history_sha256: after['history-sha256'] }),
       } : { role, execution_id: after['execution-id'], sha }),
       comparison_id: after['comparison-id'],
       parquet_etag: etag, parquet_sha256: parquetSha, png_sha256: digest(png), width, height,

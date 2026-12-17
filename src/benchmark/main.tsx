@@ -5,7 +5,7 @@ import type { SourceKindHandler } from './render-state';
 import { batchHistory, DAY, date, engineInfo, succeeded } from './metrics.ts';
 import { Commits, Engines } from './details.tsx';
 import { BatchOverview } from './batch-overview.tsx';
-import { DataSource } from './source.tsx';
+import { DataSource, defaultSources } from './source.tsx';
 import './style.css';
 
 const icons = {
@@ -29,11 +29,6 @@ export function Icon({ name, size = 17 }: { name: keyof typeof icons; size?: num
 }
 const pageNames = ['Overview', 'Engines', 'Commits', 'Data'] as const;
 type Page = typeof pageNames[number];
-const parquetRoot = 'https://ivmbench.blob.core.windows.net/parquet';
-const sources = {
-  10: import.meta.env.VITE_PARQUET_URL ?? `${parquetRoot}/_server.parquet`,
-  100: `${parquetRoot}/sf100/_server.parquet`,
-};
 const sf100Engines = new Set(['spark', 'spark-openivm', 'duckdb', 'duckdb-openivm', 'feldera']);
 function route() {
   const [name, query] = location.hash.replace(/^#\/?(?:all\/)?/, '').split('?');
@@ -95,7 +90,7 @@ export default function App({ customSource, chooseSource, onSourceKind }: {
   const sf100 = customSource === undefined && scale === 100;
   const filters = new URLSearchParams(routeFilters);
   if (sf100 && !sf100Engines.has(filters.get('engine') ?? '')) filters.delete('engine');
-  const source = customSource ?? sources[scale];
+  const source = customSource ?? defaultSources[scale];
   const request = useMemo(() => ({ source, reload, engineScope: sf100 ? sf100Engines : undefined }), [source, reload, sf100]);
   const [started, setStarted] = useState<typeof request>();
   const current = started === request;
