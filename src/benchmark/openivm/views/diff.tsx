@@ -524,7 +524,6 @@ export function DiffView({ mainHistory, runs, batches, models, engine, engineLab
           </select></label>)}</div>
       </div>
     </section>
-    {mainHistory?.status === 'error' && <section class="panel status status-error" role="alert">Main history unavailable: {mainHistory.message}</section>}
     {!diff ? <section class="panel status" role="status">Select two runs to diff. Published data has {candidates.length} run{candidates.length === 1 ? '' : 's'} in this scope.</section> : <>
       {!diff.comparable && <section class="panel status status-error" role="alert">Not comparable: {diff.reason}</section>}
       <section class="panel diff-headline" aria-labelledby="diff-headline-title">

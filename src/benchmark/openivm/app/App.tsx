@@ -186,12 +186,12 @@ export default function App({ active, customSource, extraSources, onRenderState 
     && params.getAll('a').length === 1 && params.getAll('b').length === 1;
   const historyRequest = useMemo(() => {
     const query = new URLSearchParams(route.search);
-    if (active && diffPage && data?.comparison && query.has('history'))
+    if (active && diffPage && data && query.has('history'))
       return { query, dataset: data.dataset, pair: data.comparison, batches: data.batches, selectedPair };
   }, [active, diffPage, data, route.search, selectedPair]);
   const [historyResult, setHistoryResult] = useState<{ request: object; state: HistoryState }>();
   useEffect(() => {
-    if (!historyRequest?.selectedPair) return;
+    if (!historyRequest?.pair || !historyRequest.selectedPair) return;
     const controller = new AbortController();
     const { query, dataset, pair, batches } = historyRequest;
     const finish = (state: HistoryState) => {
@@ -202,6 +202,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
     return () => controller.abort();
   }, [historyRequest]);
   const mainHistory: HistoryState | undefined = !historyRequest ? undefined
+    : !historyRequest.pair ? { status: 'error', message: 'Choose one paired Spark source or remove the history parameter.' }
     : !selectedPair ? { status: 'error', message: 'Select main as A and PR as B to view this history.' }
     : historyResult?.request === historyRequest ? historyResult.state : { status: 'loading' };
   const historySha256 = mainHistory?.status === 'ready' ? mainHistory.history.sha256 : undefined;
@@ -286,6 +287,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
           commits={commits} selected={selected?.id} select={selectRun} duration={(id, phase) => times?.get(id)?.[phase]}
           state={stateFor} machinesByRun={machinesByRun} runLinks={runLinks} /></div>}
       </section>
+      {mainHistory?.status === 'error' && <section class="panel status status-error" role="alert">Main history unavailable: {mainHistory.message}</section>}
       {!current ? <section class="panel status" role="status">Loading benchmark history…</section>
         : current.error ? <section class="panel status status-error" role="alert">{current.error} <button onClick={() => setRevision(value => value + 1)}>Retry</button> <a href={sourceHref}>Data source</a></section>
         : !snapshot?.commits.length ? <section class="panel empty"><h2>No matching runs</h2><p>No published workload and runner matches SF{sf} in this source.</p></section>

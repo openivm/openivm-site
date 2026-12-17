@@ -115,7 +115,7 @@ export default function Benchmark() {
   dataParams.set('view', selected);
   const diffPage = route.area === 'openivm' && route.page === 'diff';
   const compact = diffPage && route.params.get('layout') === 'compact';
-  const historyPending = diffPage && new URLSearchParams(location.search).has('history') && render?.status !== 'ready';
+  const historyPending = diffPage && new URLSearchParams(location.search).has('history') && (render?.status !== 'ready' || !render.historySha256);
   const layoutParams = new URLSearchParams(route.params);
   if (compact) layoutParams.delete('layout'); else layoutParams.set('layout', 'compact');
   return <div class="benchmark-shell" data-benchmark-status={render?.status ?? (route.area === 'openivm' ? 'loading' : undefined)}
