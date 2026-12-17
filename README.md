@@ -179,7 +179,8 @@ opt-in. Without it, no history is fetched. The paired file still has exactly two
 Both layouts chart successful Spark OpenIVM Batch 1 and Batch 2 seconds separately, by UTC measurement
 start, between totals and query movements. Expand **Measurement times, commits and durations** for every
 sample. At five or more comparable prior main executions, dotted lines show Spark's per-batch mean ± two
-sample standard deviations (lower bound floored at zero). The current main and PR are separate markers,
+sample standard deviations (lower bound floored at zero). The site verifies these bounds against the
+supplied sample durations before displaying them. The current main and PR are separate markers,
 not part of the baseline. Times strictly above the upper bound are flagged, times strictly below the lower
 bound are marked fast, and equality is within bounds. These are observations, not evidence of cause or a CI gate.
 

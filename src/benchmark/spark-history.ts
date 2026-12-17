@@ -20,11 +20,21 @@ export interface SparkHistory {
 }
 export type HistoryState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; history: SparkHistory };
 
-function bounds(value: unknown, count: number): Bounds | null {
+function bounds(value: unknown, samples: Point[], batch: 'b1' | 'b2'): Bounds | null {
+  const count = samples.length;
   if (count < 5 && value === null) return null;
   if (count < 5 || !isObject(value) || !seconds(value.lower_s) || !seconds(value.mean_s) || !seconds(value.upper_s)
     || value.lower_s > value.mean_s || value.mean_s > value.upper_s)
     throw new Error('Invalid batch bounds for the number of prior runs.');
+  const mean = samples.reduce((avg, point, i) => avg + (point[batch] - avg) / (i + 1), 0);
+  const variance = samples.reduce((sum, point) => sum + (point[batch] - mean) ** 2, 0) / (count - 1);
+  const spread = 2 * Math.sqrt(variance);
+  // Allow cross-runtime rounding only for verification. Classify against Spark's published cutoffs.
+  const tolerance = 1e-12 * Math.max(1, mean + spread);
+  if (!Number.isFinite(mean + spread) || Math.abs(value.mean_s - mean) > tolerance
+    || Math.abs(value.lower_s - Math.max(0, mean - spread)) > tolerance
+    || Math.abs(value.upper_s - (mean + spread)) > tolerance)
+    throw new Error(`${batch.toUpperCase()} bounds do not match the prior main measurements.`);
   return { lower: value.lower_s, mean: value.mean_s, upper: value.upper_s };
 }
 
@@ -84,5 +94,5 @@ export async function loadSparkHistory(query: URLSearchParams, dataset: Pick<Dat
     return { id: sample.execution_id, sha: sample.commit_sha, at, b1: sample.b1_s, b2: sample.b2_s };
   }).sort((a, b) => a.at - b.at);
   return { sha256: expected, samples, main: currentMain, pr: currentPr,
-    bounds: { b1: bounds(body.bounds.b1, samples.length), b2: bounds(body.bounds.b2, samples.length) } };
+    bounds: { b1: bounds(body.bounds.b1, samples, 'b1'), b2: bounds(body.bounds.b2, samples, 'b2') } };
 }

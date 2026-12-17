@@ -113,6 +113,8 @@ test('history is pinned to the exact public pair and bytes, not just the shared 
   const limits = { b1: { lower_s: 10, mean_s: 10, upper_s: 10 }, b2: { lower_s: 0, mean_s: 2, upper_s: 2 + 2 * Math.sqrt(20) } };
   await assert.rejects(load({ samples }), /bounds/);
   await assert.rejects(load({ bounds: limits }), /bounds/);
+  await assert.rejects(load({ samples, bounds: { ...limits, b1: { lower_s: 100, mean_s: 100, upper_s: 100 } } }), /B1 bounds/);
+  await assert.rejects(load({ samples, bounds: { ...limits, b2: { ...limits.b2, upper_s: 10 } } }), /B2 bounds/);
   const { bounds } = await load({ samples, bounds: limits });
   assert.deepEqual([9, 10, 11].map(value => position(value, bounds.b1)), ['fast', 'within', 'high']);
   assert.deepEqual([0, 10.5, limits.b2.upper_s, 11].map(value => position(value, bounds.b2)), ['within', 'within', 'within', 'high']);
