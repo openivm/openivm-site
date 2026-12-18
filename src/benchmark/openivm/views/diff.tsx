@@ -5,6 +5,8 @@ import type { Row, Run } from '../../data';
 import { epoch, runIdentity } from '../../data';
 import { batchList, directions, directionText, runDiff } from '../../diff';
 import type { Direction, Move, QueryMove, ScopeMove } from '../../diff';
+import { position } from '../../spark-history';
+import type { HistoryState, SparkHistory } from '../../spark-history';
 import { batchRequest, isObject, recordedJson, recordedObject, recordedRuntime, validationText } from '../../runtime-metadata';
 import { signed, timing } from '../heatmap/timing-matrix.js';
 import './diff.css';
@@ -14,6 +16,7 @@ type Order = 'a' | 'change' | 'name';
 type Hover = { model: string; key: string } | undefined;
 export interface DiffSource { tag?: string; source: string; paired: boolean }
 export interface DiffProps {
+  mainHistory?: HistoryState;
   runs: Run[]; batches: Row[]; models: Row[]; engine: string; engineLabel: string;
   a?: Run; b?: Run; candidates: Run[]; describe: (run: Run) => string; pairedRun: (run: Run) => boolean;
   files: DiffSource[]; params: URLSearchParams; setParams: (next: URLSearchParams) => void;
@@ -121,6 +124,96 @@ function ScopeBars({ scopes }: { scopes: ScopeMove[] }) {
       {scope.direction === 'unpaired' && <small class="diff-na">{scope.a.state !== 'ok' ? `A: ${scope.a.note}` : `B: ${scope.b.note}`}</small>}
     </div>;
   })}</div>;
+}
+
+function HistoryChart({ history, batch }: { history: SparkHistory; batch: 1 | 2 }) {
+  const [ref, measured] = useWidth<HTMLElement>();
+  const key = batch === 1 ? 'b1' : 'b2';
+  const { samples, main, pr } = history, limits = history.bounds[key];
+  const first = samples[0]?.at, last = samples.at(-1)?.at;
+  const roles = (status: 'high' | 'fast') => [position(main[key], limits) === status && 'main', position(pr[key], limits) === status && 'PR'].filter(Boolean).join(' and ');
+  const high = roles('high'), fast = roles('fast');
+  const result = [high && `Warning: ${high} above upper bound`, fast && `Fast: ${fast} below lower bound`].filter(Boolean).join(' · ') || 'Both within bounds';
+
+  const width = measured || 640, top = 12, bottom = 128, left = 64, right = width - 4;
+  const lane = width < 420 ? 68 : 84, end = right - 2 * lane;
+  const x = (at: number) => first === last || last === undefined ? (left + end) / 2
+    : left + 4 + (end - left - 8) * (at - first) / (last - first);
+  let min = Math.min(main[key], pr[key], limits?.lower ?? Infinity), max = Math.max(main[key], pr[key], limits?.upper ?? 0);
+  for (const sample of samples) { min = Math.min(min, sample[key]); max = Math.max(max, sample[key]); }
+  const pad = Math.max((max - min) * .16, max * .002, .02);
+  min = Math.max(0, min - pad);
+  max += pad;
+  const y = (value: number) => bottom - (bottom - top) * (value - min) / (max - min);
+  const stamp = (at: number) => {
+    const iso = new Date(at).toISOString();
+    return last !== undefined && last - first < 86_400_000 ? iso.slice(11, 16) : iso.slice(5, 10);
+  };
+  return <figure ref={ref} class="history-chart">
+    <figcaption><strong>Batch {batch}</strong>
+      {limits && <strong class={high ? 'is-slower' : fast ? 'is-faster' : 'is-unchanged'}>{result}</strong>}
+    </figcaption>
+    <svg viewBox={`0 0 ${width} 157`} role="img"
+      aria-label={`Batch ${batch}, ${samples.length} prior main executions by start time. Current main ${timing(main[key])}, PR ${timing(pr[key])}.`}>
+      <rect x={end} y="2" width={2 * lane} height="152" rx="6" fill="var(--field)" />
+      {[min, (min + max) / 2, max].map(value => <g key={value}>
+        <line x1={left} x2={right} y1={y(value)} y2={y(value)} stroke="var(--line)" />
+        <text x={left - 7} y={y(value) + 4} text-anchor="end">{timing(value)}</text>
+      </g>)}
+      {limits && <>
+        <rect x={left} width={right - left} y={y(limits.upper)} height={y(limits.lower) - y(limits.upper)} fill="var(--blue)" opacity=".07" />
+        {[limits.lower, limits.upper].map(value => <line x1={left} x2={right} y1={y(value)} y2={y(value)}
+          stroke="var(--blue)" stroke-width="1.6" stroke-dasharray="1 5" stroke-linecap="round" />)}
+        <polyline points={samples.map(sample => `${x(sample.at)},${y(sample[key])}`).join(' ')} fill="none" stroke="var(--muted)" stroke-width="1.5" />
+      </>}
+      {samples.map(sample => <circle key={sample.id} cx={x(sample.at)} cy={y(sample[key])} r={samples.length > 50 ? 2 : 3.5} fill="var(--ink)">
+        <title>{utc(sample.at)} · {sample.sha} · {timing(sample[key])}</title>
+      </circle>)}
+      {last !== undefined && (first === last ? <text x={x(first)} y="147" text-anchor="middle">{stamp(first)}</text> : <>
+        {end - left >= 84 && <text x={left} y="147">{stamp(first)}</text>}
+        <text x={end - 6} y="147" text-anchor="end">{stamp(last)}</text>
+      </>)}
+      {[main, pr].map((point, i) => {
+        const cx = end + lane * (i + .5), cy = y(point[key]), status = position(point[key], limits);
+        const color = status === 'high' ? 'var(--slow)' : status === 'fast' ? 'var(--fast)' : i ? 'var(--blue)' : 'var(--ink)';
+        return <g key={point.id} text-anchor="middle">
+          {i ? <path d={`M${cx} ${cy - 7}l7 7-7 7-7-7Z`} fill={color} />
+            : <circle cx={cx} cy={cy} r="5.5" fill="var(--field)" stroke={color} stroke-width="2.5" />}
+          <text x={cx} y={cy < 34 ? cy + 23 : cy - 13} style={{ fill: color }} font-weight="700">{timing(point[key])}</text>
+          <text x={cx} y="147" font-weight="700">{i ? 'PR' : 'Main'}</text>
+        </g>;
+      })}
+    </svg>
+    {limits && <p>Mean {timing(limits.mean)} · Bounds {timing(limits.lower)} – {timing(limits.upper)}</p>}
+  </figure>;
+}
+
+function MainHistory({ history }: { history: SparkHistory }) {
+  const { samples, main, pr } = history;
+  return <section class="panel diff-history" aria-labelledby="main-history-title">
+    <header class="diff-section-head">
+      <div><h2 id="main-history-title">Main history</h2>
+        <p class="overview-note">{samples.length} prior {samples.length === 1 ? 'execution' : 'executions'}
+          {!!samples.length && ` · ${utc(samples[0].at)}${samples.length > 1 ? ` – ${utc(samples[samples.length - 1].at)}` : ''}`}</p>
+      </div>
+      <div class="history-key">
+        <span><i class="diff-legend-a" /> Current main <code>{main.sha.slice(0, 7)}</code></span>
+        <span><i class="history-diamond" /> PR <code>{pr.sha.slice(0, 7)}</code></span>
+        {history.bounds.b1 && <span><i class="history-dots" /> Mean ± 2 sample SD · lower bound ≥ 0 s</span>}
+      </div>
+    </header>
+    <div class="history-charts"><HistoryChart history={history} batch={1} /><HistoryChart history={history} batch={2} /></div>
+    <details class="history-details">
+      <summary>Measurement times, commits and durations</summary>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Execution</th><th>Started (UTC)</th><th>Commit</th><th>Batch 1 (s)</th><th>Batch 2 (s)</th></tr></thead>
+        <tbody>{[...samples, main, pr].map(point => <tr key={point.id}>
+          <th scope="row">{point.id}</th><td>{new Date(point.at).toISOString()}</td><td><code>{point.sha}</code></td>
+          <td>{point.b1}</td><td>{point.b2}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </details>
+  </section>;
 }
 
 function MovementPanel({ batch, moves, width, log, order, hover, setHover, pin, setPin, only }: {
@@ -387,7 +480,7 @@ function Provenance({ a, b, engine, pairedRun, describe, files }: { a: Run; b: R
   </section>;
 }
 
-export function DiffView({ runs, batches, models, engine, engineLabel, a, b, candidates, describe, pairedRun, files, params, setParams }: DiffProps) {
+export function DiffView({ mainHistory, runs, batches, models, engine, engineLabel, a, b, candidates, describe, pairedRun, files, params, setParams }: DiffProps) {
   const compact = params.get('layout') === 'compact';
   const [hover, setHover] = useState<Hover>();
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -453,6 +546,8 @@ export function DiffView({ runs, batches, models, engine, engineLabel, a, b, can
         {diff.note && <p class="diff-scope-note" role="note">{diff.note}</p>}
         <ScopeBars scopes={[diff.e2e, ...diff.scopes]} />
       </section>
+      {mainHistory?.status === 'loading' && <section class="panel status" role="status">Verifying main history…</section>}
+      {mainHistory?.status === 'ready' && <MainHistory history={mainHistory.history} />}
       <section class="panel diff-movement" aria-labelledby="diff-movement-title">
         <header class="diff-section-head"><div><p class="eyebrow">Where every query moved</p><h2 id="diff-movement-title">From A <i class="diff-legend-a" aria-hidden="true" /> to B <i class="diff-legend-b" aria-hidden="true" /></h2>
           <p class="overview-note">Each dotted capsule pairs one query: the hollow circle is A and the arrowhead is B. <span class="is-faster">Green</span> arrows point to a faster time in B, <span class="is-slower">red</span> to a slower one; grey marks an unchanged time.</p></div>

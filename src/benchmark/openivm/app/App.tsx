@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { epoch, openDataset, runIdentity } from '../../data';
 import type { Dataset, Meter, Row, Run } from '../../data';
+import { defaultSources } from '../../source';
 import { pairedComparison } from '../../comparison';
 import { engineInfo } from '../../metrics';
 import type { Comparison } from '../../comparison';
 import type { BenchmarkRenderState } from '../../render-state';
+import { loadSparkHistory } from '../../spark-history';
+import type { HistoryState } from '../../spark-history';
 import { FamilyContext } from '../labels';
 import { toSnapshot } from '../data/api';
 import { CommitMatrix, MachineBadge } from '../heatmap/CommitMatrix';
@@ -21,8 +24,6 @@ import { windowCommits } from './trend-scope';
 import '../site.css';
 import './adaptations.css';
 
-const parquetRoot = 'https://ivmbench.blob.core.windows.net/parquet';
-const sources = { 10: import.meta.env.VITE_PARQUET_URL ?? `${parquetRoot}/_server.parquet`, 100: `${parquetRoot}/sf100/_server.parquet` };
 interface Loaded { dataset: Dataset; runs: Run[]; batches: Row[]; models: Row[]; comparison?: Comparison; files: DiffSource[]; hasModels: boolean }
 const emptyMeter = (): Meter => ({ bytes: 0, size: 0, requests: 0 });
 const utc = (value: unknown) => Number.isFinite(epoch(value)) ? new Date(epoch(value)).toISOString().replace('T', ' ').replace('Z', ' UTC') : 'Data not available yet';
@@ -37,7 +38,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
   const [meter, setMeter] = useState<Meter>({ bytes: 0, size: 0, requests: 0 });
   const sf = params.get('sf') === '100' ? 100 : 10;
   const custom = customSource;
-  const source = custom ?? sources[sf];
+  const source = custom ?? defaultSources[sf];
   const extras = extraSources ?? [];
   const multi = !!custom && extras.length > 0;
   const request = useMemo(() => ({ source, extras: multi ? extras : [], revision }), [source, multi, extras.join('\n'), revision]);
@@ -181,6 +182,30 @@ export default function App({ active, customSource, extraSources, onRenderState 
     .sort((x, y) => (epoch(x.started_at) || x.committed_at) - (epoch(y.started_at) || y.committed_at)), [data, sf, project]);
   const byIdentity = new Map(candidates.map(run => [runIdentity(run), run]));
   const runA = byIdentity.get(params.get('a') ?? ''), runB = byIdentity.get(params.get('b') ?? '');
+  const selectedPair = !!comparison && runA === comparison.main && runB === comparison.pr
+    && params.getAll('a').length === 1 && params.getAll('b').length === 1;
+  const historyRequest = useMemo(() => {
+    const query = new URLSearchParams(route.search);
+    if (active && diffPage && data && query.has('history'))
+      return { query, dataset: data.dataset, pair: data.comparison, batches: data.batches, selectedPair };
+  }, [active, diffPage, data, route.search, selectedPair]);
+  const [historyResult, setHistoryResult] = useState<{ request: object; state: HistoryState }>();
+  useEffect(() => {
+    if (!historyRequest?.pair || !historyRequest.selectedPair) return;
+    const controller = new AbortController();
+    const { query, dataset, pair, batches } = historyRequest;
+    const finish = (state: HistoryState) => {
+      if (!controller.signal.aborted) setHistoryResult({ request: historyRequest, state });
+    };
+    void loadSparkHistory(query, dataset, pair, batches, controller.signal).then(history => finish({ status: 'ready', history }),
+      (error: unknown) => finish({ status: 'error', message: error instanceof Error ? error.message : String(error) }));
+    return () => controller.abort();
+  }, [historyRequest]);
+  const mainHistory: HistoryState | undefined = !historyRequest ? undefined
+    : !historyRequest.pair ? { status: 'error', message: 'Choose one paired Spark source or remove the history parameter.' }
+    : !selectedPair ? { status: 'error', message: 'Select main as A and PR as B to view this history.' }
+    : historyResult?.request === historyRequest ? historyResult.state : { status: 'loading' };
+  const historySha256 = mainHistory?.status === 'ready' ? mainHistory.history.sha256 : undefined;
   const pairedRun = useCallback((run: Run) => !!data?.files.find(file => file.tag === (typeof run.source_tag === 'string' ? run.source_tag : undefined))?.paired, [data]);
   const describe = useCallback((run: Run) => {
     const role = run.comparison_role === 'main' ? 'Main' : run.comparison_role === 'pr' ? `PR${run.pr_number == null ? '' : ` #${run.pr_number}`}` : undefined;
@@ -189,6 +214,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
   }, [multi]);
   useEffect(() => {
     if (!active || !diffPage || !data || (runA && runB && runA !== runB) || candidates.length < 2) return;
+    if (historyRequest && (params.has('a') || params.has('b'))) return;
     const role = (tag: string | undefined, name: string) => candidates.find(run => run.comparison_role === name && (tag === undefined || run.source_tag === tag));
     const files = data.files.filter(file => candidates.some(run => run.source_tag === file.tag));
     const [a, b] = files.length && files.every(file => file.paired)
@@ -200,7 +226,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
     next.set('a', runIdentity(first)); next.set('b', runIdentity(second));
     const hash = href('diff', next);
     if (hash !== location.hash) { history.replaceState(history.state, '', hash); window.dispatchEvent(new Event('hashchange')); }
-  }, [active, diffPage, data, runA, runB, candidates, params]);
+  }, [active, diffPage, data, runA, runB, candidates, params, historyRequest]);
   const setDiffParams = (next: URLSearchParams) => {
     const hash = href('diff', next);
     if (hash === location.hash) return;
@@ -213,7 +239,8 @@ export default function App({ active, customSource, extraSources, onRenderState 
     const identity = (selected?: Run) => selected && typeof selected.comparison_role === 'string' && typeof selected.execution_id === 'string'
       ? { role: selected.comparison_role, executionId: selected.execution_id, sha: selected.commit_sha } : undefined;
     onRenderState?.({
-      source: customSource, hash: location.hash, status: !current ? 'loading' : current.error || (diffPage ? !runA || !runB : !run) ? 'error' : 'ready',
+      source: customSource, search: route.search, hash: location.hash, historySha256,
+      status: !current ? 'loading' : current.error || (diffPage ? !runA || !runB : !run) ? 'error' : mainHistory?.status ?? 'ready',
       view: page, layout: diffPage ? compactDiff ? 'compact' : 'full' : undefined,
       a: diffPage ? identity(runA) : undefined, b: diffPage ? identity(runB) : undefined,
       kind: data?.dataset.report.kind,
@@ -221,7 +248,7 @@ export default function App({ active, customSource, extraSources, onRenderState 
       executionId: typeof run?.raw.execution_id === 'string' ? run.raw.execution_id : undefined,
       sha: run?.commit_sha, comparisonId: comparison?.id, etag: data?.dataset.etag,
     });
-  }, [active, customSource, current, data, comparison, run, route, onRenderState, diffPage, runA, runB]);
+  }, [active, customSource, current, data, comparison, run, route, onRenderState, diffPage, runA, runB, mainHistory?.status, historySha256]);
   const scope = snapshot ? { data: snapshot, sf, limit, params, fleet, localOverlay: false, selectRun } : undefined;
   const title = diffPage ? runA && runB ? <><CommitRef run={runA} /><span class="title-arrow" aria-label="to"> → </span><CommitRef run={runB} /></> : 'Commit diff' : overview ? comparison ? 'Main vs PR performance' : 'Performance by commit' : commitPage ? 'Commit detail' : page === 'query' ? 'Query performance' : page === 'project' ? 'Project performance' : 'Query performance over time';
   const description = diffPage ? 'See where every query moved from commit A to commit B. Click a run to make it A; Shift+click makes it B.' : overview ? 'Select a run to inspect its timings, runner, and code versions.' : commitPage ? 'Inspect the recorded model and batch timings for a benchmark commit.' : 'Explore model timings across commits, workloads, and input scale factors.';
@@ -260,13 +287,14 @@ export default function App({ active, customSource, extraSources, onRenderState 
           commits={commits} selected={selected?.id} select={selectRun} duration={(id, phase) => times?.get(id)?.[phase]}
           state={stateFor} machinesByRun={machinesByRun} runLinks={runLinks} /></div>}
       </section>
+      {mainHistory?.status === 'error' && <section class="panel status status-error" role="alert">Main history unavailable: {mainHistory.message}</section>}
       {!current ? <section class="panel status" role="status">Loading benchmark history…</section>
         : current.error ? <section class="panel status status-error" role="alert">{current.error} <button onClick={() => setRevision(value => value + 1)}>Retry</button> <a href={sourceHref}>Data source</a></section>
         : !snapshot?.commits.length ? <section class="panel empty"><h2>No matching runs</h2><p>No published workload and runner matches SF{sf} in this source.</p></section>
         : ambiguousSelection && !diffPage ? <section class="panel status status-error" role="alert">This SHA identifies multiple executions. Select a specific run from the batch matrix.</section>
         : <>
           {!data?.hasModels && <section class="panel status" role="status">Model timings: Data not available yet. {data?.dataset.report.unavailable.get('model')}</section>}
-          {diffPage && data ? <DiffView runs={data.runs} batches={data.batches} models={data.models} engine={engine} engineLabel={engineInfo(engine)[0]}
+          {diffPage && data ? <DiffView mainHistory={mainHistory} runs={data.runs} batches={data.batches} models={data.models} engine={engine} engineLabel={engineInfo(engine)[0]}
             a={runA} b={runB} candidates={candidates} describe={describe} pairedRun={pairedRun} files={data.files} params={params} setParams={setDiffParams} />
           : (overview || commitPage) && run && selected ? <div class="overview">
             {commitPage && <CommitMatrix title="Batch wall clock" baseline="Successful engine-batch duration; not a sum of model timings." commits={commits}

@@ -96,6 +96,27 @@
 .diff-batch-notes li { padding: 7px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: .82rem; }
 .diff-batch-notes strong { color: var(--ink); }
 
+.diff-history { padding: 14px 16px; }
+.history-key, .history-key span { display: flex; align-items: center; gap: 6px; }
+.history-key { gap: 8px 20px; flex-wrap: wrap; color: var(--muted); font-size: .82rem; }
+.history-diamond { width: 9px; height: 9px; transform: rotate(45deg); background: var(--blue); }
+.history-dots { width: 26px; border-top: 2px dotted var(--blue); }
+.history-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.history-chart { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.history-chart figcaption { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; font-size: .95rem; }
+.history-chart figcaption strong + strong { font-size: .85rem; }
+.history-chart svg { display: block; width: 100%; font-size: 11.5px; fill: var(--muted); }
+.history-chart svg text[font-weight] { paint-order: stroke; stroke: var(--field); stroke-width: 4px; stroke-linejoin: round; }
+.history-chart p { font-size: .8rem; margin-top: 4px; }
+.history-details { margin-top: 10px; font-size: .8rem; }
+.history-details summary { color: var(--blue); }
+.history-details .table-scroll { max-height: 20rem; margin-top: 6px; }
+.history-details table { border-collapse: collapse; width: 100%; white-space: nowrap; }
+.history-details th, .history-details td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px; }
+@media (max-width: 980px) {
+  .history-charts { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+
 /* Movement chart, the hero */
 .diff-movement { padding: 14px 16px 6px; }
 .diff-legend-a, .diff-legend-b { display: inline-block; width: 11px; height: 11px; }

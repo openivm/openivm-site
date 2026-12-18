@@ -23,6 +23,11 @@ export const runFilter = (run: Run): DatasetFilter => ({
   at: run.committed_at, sha: run.commit_sha, executionId: typeof run.execution_id === 'string' ? run.execution_id : null,
 });
 
+export async function sha256(bytes: ArrayBuffer) {
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export function epoch(value: unknown): number {
   const n = value instanceof Date ? value.getTime() : typeof value === 'number' || typeof value === 'bigint' ? Number(value) : NaN;
   return Number.isSafeInteger(n) && Math.abs(n) <= 8.64e15 ? n : NaN;
@@ -219,7 +224,8 @@ export async function openDataset(source: string | File, update: (meter: Meter) 
     }
     return results;
   }
-  return { read, report, etag, size: meter.size, source, engineScope, layout:parquetLayout(metadata,meter.size) };
+  const digest = async () => sha256(await file.slice(0, meter.size));
+  return { read, digest, report, etag, size: meter.size, source, engineScope, layout:parquetLayout(metadata,meter.size) };
 }
 
 export type Dataset = Awaited<ReturnType<typeof openDataset>>;
